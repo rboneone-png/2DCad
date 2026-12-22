@@ -1,0 +1,61 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, "Microsoft JhengHei", sans-serif; height: 100vh; display: flex; flex-direction: column; color: #1d2430; }
+header, #tools, .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+header { padding: 8px 12px; border-bottom: 1px solid #d5dae2; }
+header b { font-size: 17px; margin-right: 8px; }
+button, .btn, select, input { font: inherit; border: 1px solid #c3cad5; border-radius: 6px; background: #fff; padding: 4px 10px; color: inherit; }
+button, .btn { cursor: pointer; }
+button:disabled { opacity: .4; cursor: default; }
+.primary, button.active { background: #1c64d9; color: #fff; border-color: #1c64d9; }
+.sep { width: 8px; }
+#status { margin-left: auto; color: #5a6474; }
+#status.error { color: #c1121f; font-weight: 600; }
+main { flex: 1; display: flex; min-height: 0; }
+#board { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #e8ebf0; }
+#tools { padding: 6px 12px; background: #f6f7f9; }
+#hint { color: #1c64d9; }
+#sheet { flex: 1; min-height: 0; padding: 12px; }
+#sheet svg { width: 100%; height: 100%; touch-action: none; user-select: none; }
+.empty { text-align: center; margin-top: 20vh; color: #5a6474; }
+aside { width: 320px; overflow: auto; border-left: 1px solid #d5dae2; padding: 10px; }
+#view3d { height: 240px; background: #f0f2f5; border-radius: 8px; overflow: hidden; margin-bottom: 6px; }
+aside h3 { font-size: 14px; margin: 14px 0 6px; }
+aside label { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+aside label > input { flex: 1; min-width: 0; }
+.hole { border: 1px solid #d5dae2; border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+.hole input { width: 64px; }
+.grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 4px 6px; align-items: center; }
+.grid input { width: 100%; min-width: 0; }
+.note { color: #7a8393; font-size: 12px; }
+.warn { color: #9a5b00; background: #fff4dc; border-radius: 6px; padding: 6px 8px; }
+#dimPanel:not(:empty) { border: 2px solid #1c64d9; border-radius: 8px; padding: 0 8px 8px; margin-top: 8px; }
+@media (max-width: 800px) { body { height: auto; } main { flex-direction: column; } #board { height: 70vh; } aside { width: auto; } }
+
+/* 圖面 */
+svg .paper { fill: #fff; }
+svg .OUTLINE, svg .FRAME { stroke: #111; stroke-width: .35; fill: none; stroke-linecap: round; }
+svg .HIDDEN { stroke: #777; stroke-width: .2; stroke-dasharray: 2 1; fill: none; }
+svg .DIM { stroke: #0b6b50; stroke-width: .18; fill: none; }
+svg polygon.DIM { fill: #0b6b50; stroke: none; }
+svg text, svg text.DIM { stroke: none; fill: #111; }
+svg text.DIM { fill: #0b6b50; cursor: move; }
+svg .override { fill: #c1121f !important; }
+svg .stale { fill: #e07a00 !important; }
+svg .selected { stroke: #1c64d9; }
+svg text.selected, svg text.DIM.selected, svg polygon.selected { fill: #1c64d9 !important; stroke: none; }
+svg .grab { stroke: transparent; stroke-width: 3; fill: none; cursor: move; }
+svg .snap { fill: #1c64d9; fill-opacity: .25; stroke: #1c64d9; stroke-width: .2; cursor: crosshair; }
+svg .snap.picked { fill-opacity: 1; }
+svg .pick { stroke: #1c64d9; stroke-opacity: .25; stroke-width: 2; fill: none; cursor: crosshair; }
+
+@media print {
+  header, #tools, aside { display: none !important; }
+  body, main, #board, #sheet { display: block; height: auto; min-height: 0; background: #fff; padding: 0; margin: 0; }
+  #sheet svg { display: block; width: 100%; height: auto; max-height: 100vh; }
+  svg .DIM { stroke: #111; }
+  svg polygon.DIM { fill: #111; stroke: none; }
+  svg text.DIM { stroke: none; }
+  svg .selected { stroke: #0b6b50; }
+  svg .grab, svg .snap, svg .pick { display: none; }
+  svg .override, svg .stale, svg text.DIM, svg text.selected { fill: #111 !important; }
+}

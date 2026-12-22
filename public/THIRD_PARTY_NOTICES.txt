@@ -1,0 +1,9 @@
+2DCad bundles the following third-party software:
+
+- Open CASCADE Technology (via replicad-opencascadejs) — LGPL-2.1 with Open CASCADE exception
+  https://github.com/sgenoud/replicad  |  https://dev.opencascade.org
+- replicad — MIT — Copyright (c) Steve Genoud
+- three.js — MIT — Copyright (c) three.js authors
+
+The CAD kernel is shipped as a separate .wasm file and can be replaced by rebuilding
+from this repository with a modified replicad-opencascadejs package.

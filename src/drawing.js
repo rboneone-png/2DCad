@@ -1,0 +1,243 @@
+// 第三角法工程圖:版面、自動標註、輸出成線段/圓/文字等圖元 (單位: 紙面 mm, y 向上)
+export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
+const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
+export const VIEW_AXES = { front: [0, 2], top: [0, 1], right: [1, 2] };
+export const AXES = ['x', 'y', 'z'];
+const VIEW_OF_AXIS = { z: 'top', y: 'front', x: 'right' };
+const NAMES = { front: '前視圖', top: '上視圖', right: '右視圖', iso: '立體圖' };
+export const fmt = (v) => String(Math.round(v * 100) / 100 || 0);
+const uniq = (a) => a.filter((v, i) => a.findIndex((w) => Math.abs(w - v) < 1e-3) === i);
+
+function extent(geo) {
+  const lo = [Infinity, Infinity];
+  const hi = [-Infinity, -Infinity];
+  const put = (x, y) => { lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); };
+  for (const g of [...geo.visible, ...geo.hidden]) {
+    if (g.p) g.p.forEach(([x, y]) => put(x, y));
+    else { put(g.c[0] - g.r, g.c[1] - g.r); put(g.c[0] + g.r, g.c[1] + g.r); }
+  }
+  return { lo, hi, w: hi[0] - lo[0], h: hi[1] - lo[1] };
+}
+
+export function layout(views, paper) {
+  const [W, H] = PAPERS[paper];
+  const e = Object.fromEntries(Object.entries(views).map(([k, g]) => [k, extent(g)]));
+  const left = 45;
+  const bottom = 68;
+  const gap = 38;
+  const fitW = (W - left - gap - 40) / Math.max(e.front.w + e.right.w, 1e-6);
+  const fitH = (H - bottom - gap - 40) / Math.max(e.front.h + e.top.h, 1e-6);
+  const scale = SCALES.find((s) => s <= Math.min(fitW, fitH)) ?? SCALES.at(-1);
+  const at = (name, x, y, s = scale) => ({ name, x, y, scale: s, ...e[name] });
+  const front = at('front', left, bottom);
+  const top = at('top', left, bottom + front.h * scale + gap);
+  const right = at('right', left + front.w * scale + gap, bottom);
+  // 立體圖放右上角
+  const box = [right.x, top.y, W - 15, H - 18];
+  const isoScale = Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h);
+  const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, (box[1] + box[3] - e.iso.h * isoScale) / 2, isoScale);
+  return { W, H, scale, views: { front, top, right, iso } };
+}
+
+export const toPaper = (v, [u, w]) => [v.x + (u - v.lo[0]) * v.scale, v.y + (w - v.lo[1]) * v.scale];
+
+/** 依特徵產生尺寸;id 盡量穩定,讓使用者的調整在改模型後仍然保留 */
+export function autoDims({ views, features, bbox }) {
+  const dims = [];
+  const ext = Object.fromEntries(['front', 'top', 'right'].map((k) => [k, extent(views[k])]));
+  const stack = {};
+  const next = (view, side) => (stack[view + side] = (stack[view + side] ?? -1) + 1);
+  const linear = (id, view, kind, p1, p2, side, link) => {
+    const e = ext[view];
+    const n = next(view, side);
+    const edge = { b: e.lo[1], t: e.hi[1], l: e.lo[0], r: e.hi[0] }[side];
+    const out = (side === 'b' || side === 'l' ? -1 : 1) * (9 + 7 * n);
+    dims.push({ id, view, kind, p1, p2, edge, out, link });
+  };
+
+  // 孔的定位尺寸:由左下角基準到孔中心
+  for (const axis of ['z', 'y', 'x']) {
+    const view = VIEW_OF_AXIS[axis];
+    const holes = features.holes.filter((h) => h.axis === axis);
+    const [a, b] = VIEW_AXES[view];
+    for (const [dirIndex, ai, kind, side] of [[0, a, 'h', 't'], [1, b, 'v', 'r']]) {
+      const datum = bbox.min[ai];
+      for (const c of uniq(holes.map((h) => h.start[ai])).sort((m, n) => m - n)) {
+        const group = holes.filter((h) => Math.abs(h.start[ai] - c) < 1e-3);
+        const other = dirIndex === 0 ? b : a;
+        const far = Math.max(...group.map((h) => h.start[other]));
+        const p1 = dirIndex === 0 ? [datum, ext[view].hi[1]] : [ext[view].hi[0], datum];
+        const p2 = dirIndex === 0 ? [c, far] : [far, c];
+        linear(`pos:${view}:${kind}:${Math.min(...group.map((h) => h.id))}`, view, kind, p1, p2, side,
+          { type: 'holepos', axis: AXES[ai], ids: group.map((h) => h.id), from: datum });
+      }
+    }
+  }
+
+  // 階高 / 板厚與外形
+  const [mn, mx] = [bbox.min, bbox.max];
+  const span = (axis) => ({ type: 'stretch', axis });
+  for (const [view, kind, ai, side] of [['front', 'v', 2, 'l'], ['front', 'h', 0, 'b'], ['top', 'v', 1, 'l']]) {
+    const e = ext[view];
+    const point = (v) => (kind === 'h' ? [v, e.lo[1]] : [e.lo[0], v]);
+    const inner = features.levels[AXES[ai]].filter((v) => v > mn[ai] + 1e-3 && v < mx[ai] - 1e-3);
+    if (inner.length <= 4) inner.forEach((v, i) => linear(`lvl:${AXES[ai]}:${i}`, view, kind, point(mn[ai]), point(v), side, span(AXES[ai])));
+    linear(`ov:${AXES[ai]}`, view, kind, point(mn[ai]), point(mx[ai]), side, span(AXES[ai]));
+  }
+
+  // 直徑:同視圖、同直徑、同深度合併成 n×⌀d
+  const lead = (id, view, kind, c, r, extra) => dims.push({ id, view, kind, c, r, ...extra });
+  const uv = (view, p) => VIEW_AXES[view].map((i) => p[i]);
+  const groups = (list, keyOf) => Object.values(list.reduce((m, f) => { (m[keyOf(f)] ||= []).push(f); return m; }, {}));
+  for (const g of groups(features.holes.filter((h) => h.axis), (h) => [h.axis, h.radius, h.through || h.depth].join())) {
+    const h = g[0];
+    const view = VIEW_OF_AXIS[h.axis];
+    lead(`dia:${Math.min(...g.map((x) => x.id))}`, view, 'dia', uv(view, h.start), h.radius, {
+      count: g.length,
+      note: h.through ? '' : ` DP${fmt(h.depth)}`,
+      link: { type: 'holedia', ids: g.map((x) => x.id) },
+    });
+  }
+  for (const [i, g] of groups(features.bosses.filter((h) => h.axis), (h) => [h.axis, h.radius].join()).entries()) {
+    const view = VIEW_OF_AXIS[g[0].axis];
+    lead(`boss:${i}`, view, 'dia', uv(view, g[0].start), g[0].radius, { count: g.length, note: '' });
+  }
+  for (const [i, g] of groups(features.fillets.filter((h) => h.axis), (h) => [h.axis, h.radius].join()).entries()) {
+    const view = VIEW_OF_AXIS[g[0].axis];
+    const corner = (f) => uv(view, f.point)[0] + uv(view, f.point)[1];
+    const first = [...g].sort((a, b) => corner(a) - corner(b))[0];
+    const c = uv(view, first.start);
+    const p = uv(view, first.point);
+    lead(`rad:${i}`, view, 'r', c, g[0].radius, { count: g.length, angle: Math.atan2(p[1] - c[1], p[0] - c[0]) });
+  }
+  for (const [i, g] of groups(features.chamfers, (h) => [h.axis, h.size].join()).entries()) {
+    const view = VIEW_OF_AXIS[g[0].axis];
+    lead(`chm:${i}`, view, 'note', uv(view, g[0].point), 0, { count: g.length, size: g[0].size });
+  }
+  return dims;
+}
+
+export function valueOf(d) {
+  if (d.kind === 'dia') return d.r * 2;
+  if (d.kind === 'r') return d.r;
+  if (d.kind === 'note') return d.size;
+  const dx = d.p2[0] - d.p1[0];
+  const dy = d.p2[1] - d.p1[1];
+  return d.kind === 'h' ? Math.abs(dx) : d.kind === 'v' ? Math.abs(dy) : Math.hypot(dx, dy);
+}
+
+export function label(d, o = {}) {
+  const sign = { dia: '⌀', r: 'R', note: 'C' }[d.kind] || '';
+  const count = d.count > 1 ? `${d.count}×` : '';
+  const body = o.text || `${sign}${fmt(valueOf(d))}`;
+  return `${o.prefix ?? count}${body}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? d.note ?? ''}`;
+}
+
+const textWidth = (s, h) => [...s].reduce((w, c) => w + (c.charCodeAt(0) > 255 && c !== '⌀' ? 1 : 0.62) * h, 0);
+
+/** 單一尺寸 → 圖元 */
+function dimPrims(d, v, o) {
+  const out = [];
+  const [dx, dy] = o.drag || [0, 0];
+  const text = label(d, o);
+  const H = 3.2;
+  const tag = { dim: d.id, override: Boolean(o.text), stale: d.stale };
+  const line = (a, b) => out.push({ type: 'line', a, b, layer: 'DIM', ...tag });
+  const arrow = (tip, angle) => {
+    const p = (a, r) => [tip[0] + Math.cos(a) * r, tip[1] + Math.sin(a) * r];
+    out.push({ type: 'tri', pts: [tip, p(angle + 0.18, 2.8), p(angle - 0.18, 2.8)], layer: 'DIM', ...tag });
+  };
+  const put = (p, anchor, rot = 0) => out.push({ type: 'text', p, text, h: H, anchor, rot, layer: 'DIM', ...tag });
+
+  if (d.kind === 'h' || d.kind === 'v' || d.kind === 'aligned') {
+    const a = toPaper(v, d.p1);
+    const b = toPaper(v, d.p2);
+    let t;
+    if (d.kind === 'h') t = [1, 0];
+    else if (d.kind === 'v') t = [0, 1];
+    else { const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; t = [(b[0] - a[0]) / len, (b[1] - a[1]) / len]; }
+    if (d.kind === 'aligned' && t[0] < 0) t = [-t[0], -t[1]];
+    const n = [-t[1], t[0]]; // 文字在尺寸線上方/左方
+    // 尺寸線位置 (沿法向量的座標)
+    const dotn = (p) => p[0] * n[0] + p[1] * n[1];
+    let level;
+    if (d.edge !== undefined) {
+      const edge = d.kind === 'h' ? toPaper(v, [v.lo[0], d.edge]) : toPaper(v, [d.edge, v.lo[1]]);
+      level = dotn(edge) + (d.kind === 'h' ? d.out : -d.out);
+    } else level = dotn(a) + (d.offset ?? 10);
+    level += dx * n[0] + dy * n[1];
+    const q = (p) => [p[0] + n[0] * (level - dotn(p)), p[1] + n[1] * (level - dotn(p))];
+    const qa = q(a);
+    const qb = q(b);
+    for (const [p, end] of [[a, qa], [b, qb]]) {
+      const s = Math.sign(level - dotn(p)) || 1;
+      line([p[0] + n[0] * s, p[1] + n[1] * s], [end[0] + n[0] * s * 1.5, end[1] + n[1] * s * 1.5]);
+    }
+    line(qa, qb);
+    const ang = Math.atan2(qb[1] - qa[1], qb[0] - qa[0]);
+    arrow(qa, ang);
+    arrow(qb, ang + Math.PI);
+    const slide = dx * t[0] + dy * t[1];
+    const mid = [(qa[0] + qb[0]) / 2 + t[0] * slide + n[0] * 1.1, (qa[1] + qb[1]) / 2 + t[1] * slide + n[1] * 1.1];
+    put(mid, 'middle', (Math.atan2(t[1], t[0]) * 180) / Math.PI);
+    return out;
+  }
+
+  const c = toPaper(v, d.c);
+  const r = d.r * v.scale;
+  const angle = d.angle ?? (d.kind === 'note' ? Math.PI / 4 : -Math.PI / 4);
+  const onEdge = [c[0] + r * Math.cos(angle), c[1] + r * Math.sin(angle)];
+  const elbow = [onEdge[0] + Math.cos(angle) * 9 + dx, onEdge[1] + Math.sin(angle) * 9 + dy];
+  const right = elbow[0] >= c[0];
+  // 拖曳後箭頭仍指向圓周上最靠近文字的方向
+  const a2 = d.kind === 'note' || (d.kind === 'r' && d.angle !== undefined) ? angle : Math.atan2(elbow[1] - c[1], elbow[0] - c[0]);
+  const tip = [c[0] + r * Math.cos(a2), c[1] + r * Math.sin(a2)];
+  const end = [elbow[0] + (right ? 1 : -1) * (textWidth(text, H) + 1), elbow[1]];
+  line(tip, elbow);
+  line(elbow, end);
+  arrow(tip, Math.atan2(elbow[1] - tip[1], elbow[0] - tip[0]));
+  put([(elbow[0] + end[0]) / 2, elbow[1] + 1], 'middle');
+  return out;
+}
+
+export function sheet({ views, dims, overrides, paper, title }) {
+  const L = layout(views, paper);
+  const prims = [];
+  for (const [name, v] of Object.entries(L.views)) {
+    for (const [list, layer] of [[views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
+      for (const g of list) {
+        if (g.t === 'circle') prims.push({ type: 'circle', c: toPaper(v, g.c), r: g.r * v.scale, layer });
+        else if (g.t === 'arc') prims.push({ type: 'arc', c: toPaper(v, g.c), r: g.r * v.scale, a0: g.a0, a1: g.a1, layer });
+        else if (g.t === 'line') prims.push({ type: 'line', a: toPaper(v, g.p[0]), b: toPaper(v, g.p[1]), layer });
+        else prims.push({ type: 'poly', pts: g.p.map((p) => toPaper(v, p)), layer });
+      }
+    }
+  }
+  for (const d of dims) {
+    const o = overrides[d.id] || {};
+    if (!o.deleted && L.views[d.view]) prims.push(...dimPrims(d, L.views[d.view], o));
+  }
+
+  // 圖框與標題欄
+  const { W, H } = L;
+  const line = (a, b) => prims.push({ type: 'line', a, b, layer: 'FRAME' });
+  const rect = (x0, y0, x1, y1) => { line([x0, y0], [x1, y0]); line([x1, y0], [x1, y1]); line([x1, y1], [x0, y1]); line([x0, y1], [x0, y0]); };
+  const text = (p, t, h = 3, anchor = 'start') => prims.push({ type: 'text', p, text: t, h, anchor, rot: 0, layer: 'TEXT' });
+  rect(10, 10, W - 10, H - 10);
+  const x = W - 150;
+  rect(x, 10, W - 10, 38);
+  line([x, 24], [W - 10, 24]);
+  line([x + 80, 10], [x + 80, 38]);
+  text([x + 2, 33], '品名', 2.5);
+  text([x + 4, 26.5], title.name || '-', 4);
+  text([x + 2, 19], '材料', 2.5);
+  text([x + 4, 12.5], title.material || '-', 3.5);
+  text([x + 82, 33], `比例 ${L.scale >= 1 ? `${fmt(L.scale)}:1` : `1:${fmt(1 / L.scale)}`}    單位 mm    ${paper}`, 3);
+  text([x + 82, 27], '第三角法', 3);
+  text([x + 82, 19], '繪圖', 2.5);
+  text([x + 92, 19], title.author || '-', 3);
+  text([x + 82, 13], '日期', 2.5);
+  text([x + 92, 13], title.date || '-', 3);
+  for (const [name, v] of Object.entries(L.views)) text([v.x + (v.w * v.scale) / 2, name === 'front' || name === 'right' ? 43 : H - 15], NAMES[name], 3, 'middle');
+  return { ...L, prims };
+}
