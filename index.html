@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2DCad — STEP 自動尺寸圖</title>
+  <style id="pageStyle"></style>
+  <script type="module" crossorigin src="./assets/index-D5YJ7hVo.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-VEaai9kv.css">
+</head>
+<body>
+  <header>
+    <b>2DCad</b>
+    <label class="btn primary">開啟 STEP<input id="file" type="file" accept=".step,.stp" hidden></label>
+    <button id="sample">範例零件</button>
+    <label class="btn">開啟專案<input id="project" type="file" accept=".json" hidden></label>
+    <button id="save" data-need>存專案</button>
+    <span class="sep"></span>
+    <button id="undo" title="Ctrl+Z">復原</button>
+    <button id="redo" title="Ctrl+Y">重做</button>
+    <span class="sep"></span>
+    <button id="dxf" data-need>匯出 DXF</button>
+    <button id="pdf" data-need title="在列印視窗選「另存為 PDF」">匯出 PDF</button>
+    <button id="stp" data-need>匯出 STEP</button>
+    <span id="status">載入 CAD 核心中…</span>
+  </header>
+  <main>
+    <section id="board">
+      <div id="tools">
+        <span>新增尺寸:</span>
+        <button data-mode="h">水平</button>
+        <button data-mode="v">垂直</button>
+        <button data-mode="aligned">斜向</button>
+        <button data-mode="dia">直徑</button>
+        <button data-mode="r">半徑</button>
+        <span class="sep"></span>
+        <select id="paper"><option>A4</option><option selected>A3</option><option>A2</option></select>
+        <button id="reset" title="還原所有刪除與拖曳過的自動尺寸">還原自動標註</button>
+        <span id="hint"></span>
+      </div>
+      <div id="sheet"><p class="empty">開啟 STEP 檔,或按「範例零件」試用。<br>檔案只在您的瀏覽器裡處理,不會上傳。</p></div>
+    </section>
+    <aside>
+      <div id="view3d"></div>
+      <div id="rotate" class="row"><span>轉向:</span><button data-axis="x">繞 X</button><button data-axis="y">繞 Y</button><button data-axis="z">繞 Z</button></div>
+      <div id="dimPanel"></div>
+      <div id="modelPanel"></div>
+      <details>
+        <summary>標題欄</summary>
+        <label>品名<input data-title="name"></label>
+        <label>材料<input data-title="material"></label>
+        <label>繪圖<input data-title="author"></label>
+        <label>日期<input data-title="date" type="date"></label>
+      </details>
+      <p class="note">公差、基準與加工標註無法自動判斷,出圖前請人工檢查。</p>
+    </aside>
+  </main>
+</body>
+</html>
