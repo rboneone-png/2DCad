@@ -1,0 +1,363 @@
+// CAD kernel: STEP 特徵辨識、直接修改、隱藏線投影 (OpenCascade via replicad)
+import {
+  getOC, importSTEP, makeBox, makeCylinder, basicFaceExtrusion,
+  makeProjectedEdges, ProjectionCamera, measureVolume, Vector,
+} from 'replicad';
+
+const AXES = ['x', 'y', 'z'];
+const EPS = 1e-4;
+const r4 = (v) => Math.round(v * 1e4) / 1e4 || 0;
+const arr = (v) => [v.x, v.y, v.z];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const axisIndex = (d) => d.findIndex((c) => Math.abs(Math.abs(c) - 1) < 1e-6);
+
+export const loadStep = async (blob) => {
+  const shape = await importSTEP(blob);
+  if (!shape || !shape.faces || solidCount(shape) < 1) throw new Error('STEP 檔裡沒有實體 (solid)');
+  return shape;
+};
+
+export function bbox(shape) {
+  const [min, max] = shape.boundingBox.bounds;
+  return { min: min.map(r4), max: max.map(r4) };
+}
+
+function count(shape, type) {
+  const oc = getOC();
+  const ex = new oc.TopExp_Explorer(shape.wrapped, oc.TopAbs_ShapeEnum[type], oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  let n = 0;
+  for (; ex.More(); ex.Next()) n++;
+  ex.delete();
+  return n;
+}
+const solidCount = (s) => count(s, 'TopAbs_SOLID');
+const shellCount = (s) => count(s, 'TopAbs_SHELL');
+
+function isValid(shape) {
+  const oc = getOC();
+  const a = new oc.BRepCheck_Analyzer(shape.wrapped, true, false, false);
+  const ok = a.IsValid();
+  a.delete();
+  return ok;
+}
+
+function cylinderData(face) {
+  const oc = getOC();
+  const s = new oc.BRepAdaptor_Surface(face.wrapped, true);
+  const cyl = s.Cylinder();
+  const ax = cyl.Axis();
+  const loc = ax.Location();
+  const dir = ax.Direction();
+  const out = {
+    radius: cyl.Radius(),
+    loc: [loc.X(), loc.Y(), loc.Z()],
+    dir: [dir.X(), dir.Y(), dir.Z()],
+    span: s.LastUParameter() - s.FirstUParameter(),
+  };
+  [loc, dir, ax, cyl, s].forEach((o) => o.delete());
+  return out;
+}
+
+/** 辨識孔、圓柱凸台、圓角、倒角 */
+export function features(shape) {
+  const cyls = new Map();
+  const chamfers = [];
+  const levels = { x: new Set(), y: new Set(), z: new Set() };
+  for (const face of shape.faces) {
+    if (face.geomType === 'CYLINDRE') {
+      const c = cylinderData(face);
+      // 軸向正規化: 讓最大分量為正
+      const big = c.dir.reduce((m, v, i) => (Math.abs(v) > Math.abs(c.dir[m]) ? i : m), 0);
+      if (c.dir[big] < 0) c.dir = c.dir.map((v) => -v);
+      const base = add(c.loc, c.dir, -dot(c.loc, c.dir)); // 軸線上最靠近原點的點
+      const p = arr(face.pointOnSurface(0.5, 0.5));
+      const n = arr(face.normalAt(p));
+      const radial = sub(sub(p, base), c.dir.map((v) => v * dot(sub(p, base), c.dir)));
+      const internal = dot(n, radial) < 0;
+      const bb = face.boundingBox.bounds;
+      const ts = [];
+      const ai = axisIndex(c.dir);
+      if (ai >= 0) ts.push(bb[0][ai], bb[1][ai]);
+      else {
+        for (const e of face.edges) for (const q of [0, 0.25, 0.5, 0.75]) ts.push(dot(arr(e.pointAt(q)), c.dir));
+      }
+      const t0 = Math.min(...ts);
+      const t1 = Math.max(...ts);
+      const flat = face.edges.every((e) => e.geomType === 'CIRCLE' || e.geomType === 'LINE');
+      const key = [internal, r4(c.radius), ...c.dir.map(r4), ...base.map(r4), r4(t0), r4(t1)].join(',');
+      const g = cyls.get(key) || { internal, radius: c.radius, dir: c.dir, base, t0, t1, span: 0, flat: true, mid: p };
+      g.span += c.span;
+      g.flat &&= flat;
+      cyls.set(key, g);
+    } else if (face.geomType === 'PLANE') {
+      const bb = face.boundingBox.bounds;
+      const p = arr(face.center);
+      const n = arr(face.normalAt(p));
+      const flatAxis = axisIndex(n);
+      if (flatAxis >= 0) levels[AXES[flatAxis]].add(r4(p[flatAxis]));
+      const zero = n.findIndex((v) => Math.abs(v) < 1e-6);
+      if (zero < 0) continue;
+      const [a, b] = [0, 1, 2].filter((i) => i !== zero);
+      if (Math.abs(Math.abs(n[a]) - Math.SQRT1_2) > 1e-4) continue;
+      const la = bb[1][a] - bb[0][a];
+      const lb = bb[1][b] - bb[0][b];
+      const lz = bb[1][zero] - bb[0][zero];
+      if (Math.abs(la - lb) < 1e-3 && la < lz) chamfers.push({ axis: AXES[zero], size: r4(la), point: p.map(r4) });
+    }
+  }
+
+  // simplify 不一定能合併被切開的圓柱面,把首尾相接的同一圓柱併回一段
+  const merged = [];
+  for (const g of [...cyls.values()].sort((a, b) => a.t0 - b.t0)) {
+    const prev = merged.find((m) => m.internal === g.internal && Math.abs(m.radius - g.radius) < 1e-4
+      && Math.abs(m.span - g.span) < 1e-3 && Math.abs(m.t1 - g.t0) < 1e-3
+      && m.dir.every((v, i) => Math.abs(v - g.dir[i]) < 1e-6 && Math.abs(m.base[i] - g.base[i]) < 1e-3));
+    if (prev) { prev.t1 = g.t1; prev.flat &&= g.flat; } else merged.push(g);
+  }
+
+  const holes = [];
+  const bosses = [];
+  const fillets = [];
+  for (const g of merged) {
+    const ai = axisIndex(g.dir);
+    const f = {
+      radius: r4(g.radius),
+      axis: ai < 0 ? null : AXES[ai],
+      dir: g.dir.map(r4),
+      start: add(g.base, g.dir, g.t0).map(r4),
+      end: add(g.base, g.dir, g.t1).map(r4),
+      depth: r4(g.t1 - g.t0),
+    };
+    if (g.span < Math.PI * 2 - 1e-3) {
+      fillets.push({ ...f, point: g.mid.map(r4) });
+    } else if (g.internal) {
+      // 在孔壁內側(而非軸心)往外探,沉頭孔的底面才不會被當成通孔
+      const k = [0, 1, 2].reduce((m, i) => (Math.abs(g.dir[i]) < Math.abs(g.dir[m]) ? i : m), 0);
+      const u = [0, 0, 0];
+      u[k] = 1;
+      const rim = add(u, g.dir, -dot(u, g.dir));
+      const off = (g.radius - 0.01) / Math.hypot(...rim);
+      f.openStart = !inside(shape, add(add(f.start, rim, off), g.dir, -0.01));
+      f.openEnd = !inside(shape, add(add(f.end, rim, off), g.dir, 0.01));
+      f.through = f.openStart && f.openEnd;
+      f.editable = g.flat && ai >= 0;
+      holes.push(f);
+    } else bosses.push(f);
+  }
+  const order = (a, b) => (a.axis || '').localeCompare(b.axis || '') || a.start[0] - b.start[0]
+    || a.start[1] - b.start[1] || a.start[2] - b.start[2] || a.radius - b.radius;
+  holes.sort(order);
+  const sorted = Object.fromEntries(AXES.map((a) => [a, [...levels[a]].sort((m, n) => m - n)]));
+  return { holes, bosses, fillets, chamfers, levels: sorted };
+}
+
+// 用極小方塊求交,判斷點是否在實體內
+function inside(shape, p) {
+  const h = 0.002;
+  const probe = makeBox(p.map((v) => v - h), p.map((v) => v + h));
+  return measureVolume(shape.intersect(probe, { simplify: false })) > (2 * h) ** 3 / 2;
+}
+
+function check(result, before, what) {
+  if (!result || !isValid(result) || solidCount(result) !== solidCount(before) || measureVolume(result) <= 0) {
+    throw new Error(`${what}失敗: 會產生不正確或分離的實體,已保留原模型`);
+  }
+  return result;
+}
+
+const coaxial = (a, b) => a.axis === b.axis && [0, 1, 2].every((i) => AXES[i] === a.axis || Math.abs(a.start[i] - b.start[i]) < 1e-3);
+
+/**
+ * 修改孔。op = { type:'hole', at:[x,y,z] 原孔起點, radius, newRadius?, newDepth?, move?:[dx,dy,dz] }
+ * 移動時,同軸的沉頭孔一起移動。
+ */
+export function editHole(shape, op) {
+  const all = features(shape).holes;
+  const target = all.find((h) => Math.abs(h.radius - op.radius) < 1e-3 && h.start.every((v, i) => Math.abs(v - op.at[i]) < 1e-3));
+  if (!target) throw new Error('找不到要修改的孔');
+  const group = op.move ? all.filter((h) => coaxial(h, target)) : [target];
+  if (group.some((h) => !h.editable)) throw new Error('這個孔的端面不是平面、與其他孔相交,或軸向不平行座標軸,第一版無法修改');
+
+  let filled = shape;
+  for (const h of group) filled = filled.fuse(makeCylinder(h.radius, h.depth, h.start, h.dir));
+  filled = filled.simplify();
+  if (shellCount(filled) > shellCount(shape)) throw new Error('孔底不是平底 (例如鑽頭尖角),第一版無法修改');
+
+  let result = filled;
+  let expected = 0;
+  for (const h of group) {
+    const radius = h === target && op.newRadius ? op.newRadius : h.radius;
+    let start = add(h.start, op.move || [0, 0, 0]);
+    let depth = h.depth;
+    if (h === target && op.newDepth) {
+      if (h.through) throw new Error('通孔的深度由板厚決定,請改外形尺寸');
+      if (!h.openStart) start = add(h.start, h.dir, h.depth - op.newDepth); // 開口在 end 端
+      depth = op.newDepth;
+    }
+    // 開口端多切一點,避免殘留薄皮
+    const a = h.openStart ? 0.001 : 0;
+    const b = h.openEnd ? 0.001 : 0;
+    result = result.cut(makeCylinder(radius, depth + a + b, add(start, h.dir, -a), h.dir));
+    expected = Math.max(expected, Math.PI * radius * radius * depth);
+  }
+  result = check(result.simplify(), shape, '修改孔');
+  const removed = measureVolume(filled) - measureVolume(result);
+  const warning = removed < expected * 0.995 ? '新的孔超出零件邊界,或與其他特徵重疊,請確認' : null;
+  return { shape: result, warning };
+}
+
+/** 沿軸向找出「截面固定」的區段,才能安全地拉長或縮短 */
+function freeGap(shape, ai, from, to) {
+  const blocked = [];
+  for (const face of shape.faces) {
+    const t = face.geomType;
+    if (t === 'PLANE') {
+      const n = arr(face.normalAt(face.center));
+      if (Math.abs(n[ai]) < 1e-6) continue;
+    } else if (t === 'CYLINDRE') {
+      if (Math.abs(Math.abs(cylinderData(face).dir[ai]) - 1) < 1e-6) continue;
+    }
+    const bb = face.boundingBox.bounds;
+    blocked.push([bb[0][ai], bb[1][ai]]);
+  }
+  blocked.sort((a, b) => a[0] - b[0]);
+  let cursor = from;
+  let best = [from, from];
+  for (const [a, b] of [...blocked, [to, to]]) {
+    const end = Math.min(a, to);
+    if (end - cursor > best[1] - best[0]) best = [cursor, end];
+    cursor = Math.max(cursor, b);
+  }
+  return best;
+}
+
+const slab = (box, ai, a, b) => {
+  const lo = box.min.map((v) => v - 1);
+  const hi = box.max.map((v) => v + 1);
+  lo[ai] = a;
+  hi[ai] = b;
+  return makeBox(lo, hi);
+};
+
+/** op = { type:'stretch', axis:'x'|'y'|'z', from, to, delta }: 把 from~to 的距離改變 delta, 座標大的一側移動 */
+export function stretch(shape, op) {
+  const ai = AXES.indexOf(op.axis);
+  const box = bbox(shape);
+  const d = op.delta;
+  if (op.to - op.from + d <= EPS) throw new Error('尺寸必須大於 0');
+  const [a, b] = freeGap(shape, ai, op.from, op.to);
+  const width = b - a;
+  if (width < 0.02) throw new Error('這個方向沒有固定截面的區段 (有斜面、圓角或橫向孔),無法修改');
+  if (d < 0 && -d > width - 0.01) throw new Error(`最多只能縮短 ${r4(width - 0.01)} mm,否則會切到特徵`);
+  const p = (a + b) / 2 - (d < 0 ? -d / 2 : 0);
+  const move = [0, 0, 0];
+  move[ai] = d;
+  const lower = shape.intersect(slab(box, ai, box.min[ai] - 1, p), { simplify: false });
+  const upper = shape.intersect(slab(box, ai, d < 0 ? p - d : p, box.max[ai] + 1), { simplify: false }).translate(move);
+  let result = lower.fuse(upper, { simplify: false });
+  if (d > 0) {
+    const section = lower.faces.filter((f) => {
+      const bb = f.boundingBox.bounds;
+      return Math.abs(bb[0][ai] - p) < 1e-3 && Math.abs(bb[1][ai] - p) < 1e-3;
+    });
+    for (const face of section) result = result.fuse(basicFaceExtrusion(face, new Vector(move)), { simplify: false });
+  }
+  return { shape: check(result.simplify(), shape, '修改尺寸'), cut: d < 0 ? p - d : p, warning: null };
+}
+
+/** op = { type:'rotate', axis } 繞軸轉 90 度 (調整哪一面朝上) */
+export function rotate(shape, op) {
+  const dir = [0, 0, 0];
+  dir[AXES.indexOf(op.axis)] = 1;
+  return { shape: shape.clone().rotate(90, [0, 0, 0], dir), warning: null };
+}
+
+export function applyOp(shape, op) {
+  if (op.type === 'hole') return editHole(shape, op);
+  if (op.type === 'stretch') return stretch(shape, op);
+  if (op.type === 'rotate') return rotate(shape, op);
+  throw new Error(`未知的操作 ${op.type}`);
+}
+
+// 第三角法視圖: dir 指向觀察者, x 為圖面向右
+export const VIEWS = {
+  front: { dir: [0, -1, 0], x: [1, 0, 0] },
+  top: { dir: [0, 0, 1], x: [1, 0, 0] },
+  right: { dir: [1, 0, 0], x: [0, 1, 0] },
+  iso: { dir: [1, -1, 1], x: [1, 1, 0] },
+};
+
+function circle3(a, b, c) {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  if (Math.abs(d) < 1e-9) return null;
+  const s = (p) => p[0] ** 2 + p[1] ** 2;
+  const cx = (s(a) * (b[1] - c[1]) + s(b) * (c[1] - a[1]) + s(c) * (a[1] - b[1])) / d;
+  const cy = (s(a) * (c[0] - b[0]) + s(b) * (a[0] - c[0]) + s(c) * (b[0] - a[0])) / d;
+  return { c: [cx, cy], r: Math.hypot(a[0] - cx, a[1] - cy) };
+}
+
+function edge2d(e) {
+  const at = (t) => { const p = e.pointAt(t); return [r4(p.x), r4(p.y)]; };
+  const type = e.geomType;
+  if (type === 'LINE') return { t: 'line', p: [at(0), at(1)] };
+  if (type === 'CIRCLE') {
+    const a = at(0);
+    const b = at(1);
+    const closed = Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-3;
+    const m = at(closed ? 1 / 3 : 0.5);
+    const c = circle3(a, m, closed ? at(2 / 3) : b);
+    if (c) {
+      const center = c.c.map(r4);
+      if (closed) return { t: 'circle', c: center, r: r4(c.r) };
+      const ang = (p) => (Math.atan2(p[1] - center[1], p[0] - center[0]) * 180) / Math.PI;
+      const ccw = ((m[0] - a[0]) * (b[1] - m[1]) - (m[1] - a[1]) * (b[0] - m[0])) > 0;
+      return { t: 'arc', c: center, r: r4(c.r), a0: r4(ang(ccw ? a : b)), a1: r4(ang(ccw ? b : a)) };
+    }
+  }
+  return { t: 'poly', p: Array.from({ length: 33 }, (_, i) => at(i / 32)) };
+}
+
+const length2d = (g) => (g.t === 'circle' ? g.r : g.p ? g.p.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - g.p[i - 1][0], p[1] - g.p[i - 1][1]) : 0), 0) : g.r);
+
+/** 移除虛線中已被實線 (或其他虛線) 蓋住的直線段 */
+export function trimHidden(visible, hidden) {
+  const done = visible.filter((g) => g.t === 'line');
+  const seen = new Set(visible.map((g) => JSON.stringify(g)));
+  const out = [];
+  for (const g of hidden) {
+    if (g.t !== 'line') {
+      const key = JSON.stringify(g);
+      if (!seen.has(key)) out.push(g);
+      seen.add(key);
+      continue;
+    }
+    const [a, b] = g.p;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+    const along = (p) => (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
+    const off = (p) => Math.abs((p[0] - a[0]) * u[1] - (p[1] - a[1]) * u[0]);
+    let parts = [[0, len]];
+    for (const o of done) {
+      if (o.p.some((p) => off(p) > 1e-3)) continue;
+      const [lo, hi] = o.p.map(along).sort((m, n) => m - n);
+      parts = parts.flatMap(([s, e]) => [[s, Math.min(e, lo)], [Math.max(s, hi), e]]).filter(([s, e]) => e - s > 1e-2);
+    }
+    for (const [s, e] of parts) {
+      const seg = { t: 'line', p: [s, e].map((k) => [r4(a[0] + u[0] * k), r4(a[1] + u[1] * k)]) };
+      out.push(seg);
+      done.push(seg);
+    }
+  }
+  return out;
+}
+
+export function project(shape, name) {
+  const v = VIEWS[name];
+  const cam = new ProjectionCamera([0, 0, 0], v.dir, v.x);
+  const { visible, hidden } = makeProjectedEdges(shape, cam, name !== 'iso');
+  const clean = (edges) => edges.map(edge2d).filter((g) => length2d(g) > 1e-3);
+  const vis = clean(visible);
+  return { visible: vis, hidden: trimHidden(vis, clean(hidden)) };
+}

@@ -1,0 +1,28 @@
+{
+  "name": "2dcad",
+  "version": "1.0.0",
+  "description": "STEP to dimensioned 2D drawings, with direct 3D edits",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rboneone-png/2DCad.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rboneone-png/2DCad/issues"
+  },
+  "homepage": "https://github.com/rboneone-png/2DCad#readme",
+  "dependencies": {
+    "replicad": "^1.2.2",
+    "replicad-opencascadejs": "^1.2.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.5"
+  },
+  "type": "module",
+  "private": true
+}
