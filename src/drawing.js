@@ -1,7 +1,7 @@
 // 第三角法工程圖:版面、自動標註、輸出成線段/圓/文字等圖元 (單位: 紙面 mm, y 向上)
 import { textWidth, textBox, overlapArea, centerlines, threadArcs, notePrims, THREAD_PITCH } from './annot.js';
 
-import { hatch, detailPrims, detailLetter, cutLine, bomRows, bomTable, balloons, BOM_ROW } from './views.js';
+import { hatch, detailPrims, detailLetter, cutLine, bomRows, bomTable, balloons, BOM_ROW, holeRows, holeTableSize, holeTable, holeTags, sectionAt } from './views.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -23,9 +23,10 @@ function extent(geo) {
   return { lo, hi, w: hi[0] - lo[0], h: hi[1] - lo[1] };
 }
 
-export function layout(views, paper, reserve = 0) {
+export function layout(views, paper, reserve = 0, angle = 'third') {
   const [W, H] = PAPERS[paper];
   const e = Object.fromEntries(Object.entries(views).map(([k, g]) => [k, extent(g)]));
+  const first = angle === 'first';
   const left = 45;
   const bottom = 76;
   const gap = 38;
@@ -33,12 +34,25 @@ export function layout(views, paper, reserve = 0) {
   const fitH = (H - bottom - gap - 40) / Math.max(e.front.h + e.top.h, 1e-6);
   const scale = SCALES.find((s) => s <= Math.min(fitW, fitH)) ?? SCALES.at(-1);
   const at = (name, x, y, s = scale) => ({ name, x, y, scale: s, ...e[name] });
-  const front = at('front', left, bottom);
-  const top = at('top', left, bottom + front.h * scale + gap);
-  const right = at('right', left + front.w * scale + gap, bottom);
+  let front;
+  let top;
+  let right;
+  if (first) {
+    // 第一角法:右側視圖放左邊,上視圖放下面
+    const fx = left + e.right.w * scale + gap;
+    top = at('top', fx, bottom);
+    front = at('front', fx, bottom + top.h * scale + gap);
+    right = at('right', left, front.y);
+  } else {
+    front = at('front', left, bottom);
+    top = at('top', left, bottom + front.h * scale + gap);
+    right = at('right', left + front.w * scale + gap, bottom);
+  }
   // 立體圖放右上角
-  const box = [right.x, top.y, W - 15, Math.max(top.y + 30, H - 18 - reserve)];
-  const isoScale = Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h);
+  const x0 = first ? front.x + front.w * scale + gap : right.x;
+  const y0 = first ? front.y : top.y;
+  const box = [x0, y0, W - 15, Math.max(y0 + 30, H - 18 - reserve)];
+  const isoScale = Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
   const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, (box[1] + box[3] - e.iso.h * isoScale) / 2, isoScale);
   return { W, H, scale, views: { front, top, right, iso } };
 }
@@ -67,7 +81,7 @@ function attach(geo, p, i, side) {
 }
 
 /** 依特徵產生尺寸;id 盡量穩定,讓使用者的調整在改模型後仍然保留 */
-export function autoDims({ views, features, bbox }) {
+export function autoDims({ views, features, bbox }, { holeTable: useTable = false } = {}) {
   const dims = [];
   const ext = Object.fromEntries(['front', 'top', 'right'].map((k) => [k, extent(views[k])]));
   const stack = {};
@@ -87,7 +101,7 @@ export function autoDims({ views, features, bbox }) {
   // 孔的定位尺寸:由左下角基準到孔中心
   for (const axis of ['z', 'y', 'x']) {
     const view = VIEW_OF_AXIS[axis];
-    const holes = features.holes.filter((h) => h.axis === axis);
+    const holes = useTable ? [] : features.holes.filter((h) => h.axis === axis);
     const [a, b] = VIEW_AXES[view];
     for (const [dirIndex, ai, kind, side] of [[0, a, 'h', 't'], [1, b, 'v', 'r']]) {
       const datum = bbox.min[ai];
@@ -118,7 +132,7 @@ export function autoDims({ views, features, bbox }) {
   const lead = (id, view, kind, c, r, extra) => dims.push({ id, view, kind, c, r, ...extra });
   const uv = (view, p) => VIEW_AXES[view].map((i) => p[i]);
   const groups = (list, keyOf) => Object.values(list.reduce((m, f) => { (m[keyOf(f)] ||= []).push(f); return m; }, {}));
-  for (const g of groups(features.holes.filter((h) => h.axis), (h) => [h.axis, h.radius, h.through || h.depth].join())) {
+  for (const g of groups(features.holes.filter((h) => h.axis && !useTable), (h) => [h.axis, h.radius, h.through || h.depth].join())) {
     const h = g[0];
     const view = VIEW_OF_AXIS[h.axis];
     lead(`dia:${Math.min(...g.map((x) => x.id))}`, view, 'dia', uv(view, h.start), h.radius, {
@@ -240,6 +254,7 @@ function dimPrims(d, v, o, place = null) {
     const mid = [(qa[0] + qb[0]) / 2 + t[0] * k + n[0] * 1.1, (qa[1] + qb[1]) / 2 + t[1] * k + n[1] * 1.1];
     if (out2) line(qb, [mid[0] - n[0] * 1.1, mid[1] - n[1] * 1.1]);
     put(mid, 'middle', (Math.atan2(t[1], t[0]) * 180) / Math.PI);
+    out.push({ type: 'dimdef', kind: d.kind === 'aligned' ? 1 : 0, p13: a, p14: b, p10: qb, mid, angle: d.kind === 'v' ? 90 : 0, text, ...tag });
     return out;
   }
 
@@ -257,13 +272,19 @@ function dimPrims(d, v, o, place = null) {
   line(tip, elbow);
   line(elbow, end);
   arrow(tip, Math.atan2(elbow[1] - tip[1], elbow[0] - tip[0]));
-  put([(elbow[0] + end[0]) / 2, elbow[1] + 1], 'middle');
+  const mid = [(elbow[0] + end[0]) / 2, elbow[1] + 1];
+  put(mid, 'middle');
+  if (d.kind === 'dia') out.push({ type: 'dimdef', kind: 3, p10: [2 * c[0] - tip[0], 2 * c[1] - tip[1]], p15: tip, mid, text, ...tag });
+  if (d.kind === 'r') out.push({ type: 'dimdef', kind: 4, p10: c, p15: tip, mid, text, ...tag });
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {} }) {
-  const rows = bomRows(features?.parts, bom);
-  const L = layout(views, paper, rows.length ? (rows.length + 1) * BOM_ROW + 6 : 0);
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [] }) {
+  const rows = bomRows(features?.parts, bom, names);
+  const holes = useTable && features && bbox ? holeRows(features.holes, bbox) : [];
+  const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
+  const tableHeight = holes.length ? holeTableSize(holes.length, PAPERS[paper][1]).height + 2 : 0;
+  const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle);
   const prims = [];
   for (const [name, v] of Object.entries(L.views)) {
     for (const [list, layer] of [[views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
@@ -277,17 +298,19 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     if (views[name].cut) for (const [a, b] of hatch(views[name].cut, 3 / v.scale)) prims.push({ type: 'line', a: toPaper(v, a), b: toPaper(v, b), layer: 'HATCH' });
   }
   if (features) {
-    // 剖面視圖只畫留下來那一半的中心線
-    const i = section ? AXES.indexOf(section.axis) : -1;
-    const kept = (f) => (section.axis === 'y' ? Math.max(f.start[i], f.end[i]) >= section.at - f.radius : Math.min(f.start[i], f.end[i]) <= section.at + f.radius);
-    const cutName = section?.axis === 'y' ? 'front' : 'right';
     const all = centerlines(features, L.views, toPaper);
     if (!section) prims.push(...all);
     else {
-      const rest = Object.fromEntries(Object.entries(L.views).map(([k, v]) => [k, k === cutName ? { ...v, scale: v.scale, hide: true } : v]));
-      const inside = centerlines({ holes: features.holes.filter(kept), bosses: features.bosses.filter(kept) }, L.views, toPaper);
-      const v = rest[cutName];
+      // 剖面視圖只畫留下來那一半的中心線
+      const i = AXES.indexOf(section.axis);
+      const u = section.axis === 'y' ? 0 : 1;
+      const kept = (f) => {
+        const at = sectionAt(section, f.start[u]);
+        return section.axis === 'y' ? Math.max(f.start[i], f.end[i]) >= at - f.radius : Math.min(f.start[i], f.end[i]) <= at + f.radius;
+      };
+      const v = L.views[section.axis === 'y' ? 'front' : 'right'];
       const within = (p) => p.a[0] >= v.x - 4 && p.a[0] <= v.x + v.w * v.scale + 4 && p.a[1] >= v.y - 4 && p.a[1] <= v.y + v.h * v.scale + 4;
+      const inside = centerlines({ holes: features.holes.filter(kept), bosses: features.bosses.filter(kept) }, L.views, toPaper);
       prims.push(...all.filter((p) => !within(p)), ...inside.filter(within));
     }
   }
@@ -313,6 +336,8 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     const tip = n.tip && L.views[n.tip.view] ? toPaper(L.views[n.tip.view], n.tip.uv) : null;
     put(notePrims(n, p, tip, { note: n.id, stale: n.stale }));
   }
+  // 孔編號先放,引線標註才會避開
+  if (holes.length) put(holeTags(holes, L.views, toPaper));
   for (const d of visible.filter((x) => !isLinear(x))) {
     const o = overrides[d.id] || {};
     const v = L.views[d.view];
@@ -321,6 +346,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   }
 
   if (rows.length) prims.push(...bomTable(rows, W, H), ...balloons(rows, L.views.iso, toPaper));
+  if (holes.length) prims.push(...holeTable(holes, W, H - 10 - bomHeight, H));
 
   // 圖框與標題欄
   const line = (a, b) => prims.push({ type: 'line', a, b, layer: 'FRAME' });
@@ -336,7 +362,14 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   text([x + 2, 19], '材料', 2.5);
   text([x + 4, 12.5], title.material || '-', 3.5);
   text([x + 82, 33], `比例 ${L.scale >= 1 ? `${fmt(L.scale)}:1` : `1:${fmt(1 / L.scale)}`}    單位 mm    ${paper}`, 3);
-  text([x + 82, 27], '第三角法', 3);
+  text([x + 82, 27], angle === 'first' ? '第一角法' : '第三角法', 3);
+  if (title.company || title.logo) {
+    rect(x - 50, 10, x, 50);
+    if (title.logo) prims.push({ type: 'image', p: [x - 48, 20], w: 46, h: 28, href: title.logo });
+    let company = title.company || '';
+    while (company.length > 1 && textWidth(company, 3.5) > 46) company = company.slice(0, -1);
+    text([x - 25, 13.5], company, 3.5, 'middle');
+  }
   text([x + 82, 19], '繪圖', 2.5);
   text([x + 92, 19], title.author || '-', 3);
   rect(x, 38, W - 10, 50);
@@ -349,8 +382,10 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   text([x + 92, 13], title.date || '-', 3);
   const cutName = section && (section.axis === 'y' ? 'front' : 'right');
   for (const [name, v] of Object.entries(L.views)) {
-    let y = name === 'front' || name === 'right' ? 55 : H - 15;
-    if (name === 'iso' && rows.length) y = H - 15 - (rows.length + 1) * BOM_ROW;
+    // 下排視圖的名稱在下方,上排在頂端
+    let y = v.y < H / 2 && name !== 'iso' ? v.y - 21 : H - 15;
+    if (angle === 'first' && (name === 'front' || name === 'right')) y = H - 15;
+    if (name === 'iso') y = H - 15 - bomHeight - tableHeight;
     text([v.x + (v.w * v.scale) / 2, y], name === cutName ? '剖面 A-A' : NAMES[name], 3, 'middle');
   }
   return { ...L, prims, rows };

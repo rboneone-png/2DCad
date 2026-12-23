@@ -28,6 +28,7 @@ jobs:
         with:
           name: dist
           path: dist
+          include-hidden-files: true
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -50,3 +51,32 @@ jobs:
           (cd dist && zip -qr "../2dcad-$tag.zip" .)
           gh release create "$tag" "2dcad-$tag.zip" --target "$GITHUB_SHA" --title "2DCad $tag" \
             --notes "STEP 自動尺寸圖正式版。線上使用:https://rboneone-png.github.io/2DCad/"
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - name: Replace site with the new build
+        run: git rm -rq . || true
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: .
+      - name: Push and request a Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch .nojekyll
+          git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Deploy ${GITHUB_SHA}"
+          git push origin gh-pages
+          # 用內建權杖推送不會自動觸發 Pages 建置,需要主動要求
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds"

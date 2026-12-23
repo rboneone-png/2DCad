@@ -1,7 +1,7 @@
 // CAD kernel: STEP 特徵辨識、直接修改、隱藏線投影 (OpenCascade via replicad)
 import {
   getOC, importSTEP, makeBox, makeCylinder, basicFaceExtrusion,
-  makeProjectedEdges, ProjectionCamera, measureVolume, Vector,
+  makeProjectedEdges, ProjectionCamera, measureVolume, Vector, makeCompound,
 } from 'replicad';
 
 const AXES = ['x', 'y', 'z'];
@@ -420,27 +420,64 @@ export function project(shape, name) {
   return { visible: vis, hidden: trimHidden(vis, clean(hidden)) };
 }
 
-/** 剖視圖:切掉靠近觀察者的一半。section = { axis:'y'(前視) | 'x'(右視), at } */
-export function sectionView(shape, { axis, at }) {
+/**
+ * 剖視圖:切掉靠近觀察者的一半。section = { axis:'y'(前視) | 'x'(右視), at }
+ * 階梯剖面另帶 parts = [{ to, at }, …]:橫向座標到 to 為止使用 at 這個剖切位置。
+ */
+export function sectionView(shape, section) {
+  const { axis } = section;
   const ai = AXES.indexOf(axis);
+  const ui = axis === 'y' ? 0 : 1;
   const box = bbox(shape);
-  if (!(at > box.min[ai] + 1e-3 && at < box.max[ai] - 1e-3)) throw new Error('剖切位置必須在零件範圍內');
-  // 前視的觀察者在 -Y,右視的觀察者在 +X
-  const remove = axis === 'y' ? slab(box, ai, box.min[ai] - 1, at) : slab(box, ai, at, box.max[ai] + 1);
-  const half = shape.cut(remove);
-  const name = axis === 'y' ? 'front' : 'right';
-  const view = project(half, name);
+  const parts = section.parts || [{ to: box.max[ui], at: section.at }];
+  let from = box.min[ui] - 1;
+  const spans = parts.map((p, i) => {
+    const span = { from, to: i === parts.length - 1 ? box.max[ui] + 1 : p.to, at: p.at };
+    from = span.to;
+    if (!(p.at > box.min[ai] + 1e-3 && p.at < box.max[ai] - 1e-3)) throw new Error('剖切位置必須在零件範圍內');
+    return span;
+  });
+  let half = shape;
+  for (const s of spans) {
+    const lo = box.min.map((v) => v - 1);
+    const hi = box.max.map((v) => v + 1);
+    lo[ui] = s.from;
+    hi[ui] = s.to;
+    // 前視的觀察者在 -Y,右視的觀察者在 +X
+    if (axis === 'y') hi[ai] = s.at;
+    else lo[ai] = s.at;
+    half = half.cut(makeBox(lo, hi));
+  }
+  const view = project(half, axis === 'y' ? 'front' : 'right');
   const [i, j] = axis === 'y' ? [0, 2] : [1, 2];
+  const flat = (f, at) => {
+    const bb = f.boundingBox.bounds;
+    return Math.abs(bb[0][ai] - at) < 1e-3 && Math.abs(bb[1][ai] - at) < 1e-3;
+  };
   const cut = half.faces
-    .filter((f) => {
-      const bb = f.boundingBox.bounds;
-      return f.geomType === 'PLANE' && Math.abs(bb[0][ai] - at) < 1e-3 && Math.abs(bb[1][ai] - at) < 1e-3;
-    })
+    .filter((f) => f.geomType === 'PLANE' && spans.some((s) => flat(f, s.at)))
     // 每個剖面的邊界線段 (含內孔),供畫剖面線
     .map((f) => f.edges.flatMap((e) => {
       const n = e.geomType === 'LINE' ? 1 : 32;
       const pts = Array.from({ length: n + 1 }, (_, k) => { const p = arr(e.pointAt(k / n)); return [r4(p[i]), r4(p[j])]; });
       return pts.slice(1).map((p, k) => [pts[k], p]);
     }));
-  return { visible: view.visible, hidden: [], cut };
+  // 依製圖慣例,階梯轉折處不畫線
+  const joints = spans.slice(0, -1).map((s) => s.to);
+  const visible = view.visible.filter((g) => !(g.t === 'line' && joints.some((u) => g.p.every((p) => Math.abs(p[0] - u) < 1e-3))));
+  return { visible, hidden: [], cut };
+}
+
+/** 爆炸圖:每個零件沿著離組合中心的方向移開。回傳組合後的形狀與各零件位移 */
+export function explode(shape, factor) {
+  const box = bbox(shape);
+  const center = box.min.map((v, i) => (v + box.max[i]) / 2);
+  const offsets = [];
+  const moved = shape.solids.map((s) => {
+    const [min, max] = s.boundingBox.bounds;
+    const offset = min.map((v, i) => r4(((v + max[i]) / 2 - center[i]) * factor));
+    offsets.push(offset);
+    return s.clone().translate(offset);
+  });
+  return { shape: makeCompound(moved), offsets };
 }

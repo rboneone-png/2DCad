@@ -3,6 +3,8 @@ import { toDxf } from './dxf.js';
 import { createViewer } from './view3d.js';
 import { THREAD_PITCH, GDT_SYMBOLS } from './annot.js';
 import { detailLetter } from './views.js';
+import { primNode, svgEl, svgFile } from './svg.js';
+import { zip } from './zip.js';
 import { snapData, findSnap, findCurve, isOnGeometry, SNAP_NAMES } from './snap.js';
 import { createGestures } from './gestures.js';
 
@@ -25,7 +27,7 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => status('CAD 核心載入失敗,請重新整理頁面', true);
 
-const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], section: null, bom: {}, paper: 'A3', title: { date: new Date().toLocaleDateString('sv') } });
+const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], section: null, bom: {}, paper: 'A3', angle: 'third', holeTable: false, explode: 0, title: { date: new Date().toLocaleDateString('sv') } });
 let state = blankState();
 let source = null; // 原始 STEP 文字
 let fileName = 'part';
@@ -62,11 +64,12 @@ async function commit(change) {
 }
 
 async function apply(next) {
-  if (JSON.stringify([next.steps, next.section]) === JSON.stringify([state.steps, state.section])) return true;
+  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode]);
+  if (geometry(next) === geometry(state)) return true;
   busy = true;
   status('計算中…');
   try {
-    snap = await call('build', { steps: next.steps, section: next.section });
+    snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode });
     viewer.show(snap);
     status('完成');
     return true;
@@ -117,12 +120,12 @@ async function load(text, name, saved) {
   busy = true;
   status('讀取中…');
   try {
-    const res = await call('load', { text, steps: saved?.steps, section: saved?.section });
+    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode });
     snap = res;
     source = res.source;
     fileName = name;
     state = { ...blankState(), ...saved };
-    if (!saved) state.title.name = name;
+    if (!saved) Object.assign(state.title, companyDefaults(), { name });
     undo = [];
     redo = [];
     selected = null;
@@ -142,7 +145,7 @@ async function load(text, name, saved) {
 
 // ---- 圖面 ----
 function currentDims() {
-  const auto = autoDims(snap);
+  const auto = autoDims(snap, { holeTable: state.holeTable });
   // 手動尺寸的端點必須仍落在圖形上,否則以橘色提醒
   const manual = state.manual.map((m) => {
     const data = dataOf(m.view);
@@ -164,35 +167,16 @@ function dataOf(name) {
   return snapCache.get(view);
 }
 
-const SVG = 'http://www.w3.org/2000/svg';
-const svgEl = (tag, attrs) => {
-  const n = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-  return n;
-};
-
 function renderSheet() {
   dims = currentDims();
-  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, notes: currentNotes(), features: snap.features, section: snap.section, bom: state.bom, paper: state.paper, title: state.title });
+  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, notes: currentNotes(), features: snap.features, section: snap.section, bom: state.bom, names: snap.names, bbox: snap.bbox, angle: state.angle, holeTable: state.holeTable, paper: state.paper, title: state.title });
   const { W, H } = drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
-  const y = (v) => H - v;
   for (const p of drawn.prims) {
     const cls = [p.layer, selected && (p.dim === selected || p.note === selected) ? 'selected' : '', p.note ? 'userText' : '', p.override ? 'override' : '', p.stale ? 'stale' : ''].filter(Boolean).join(' ');
-    let n;
-    if (p.type === 'line') n = svgEl('line', { x1: p.a[0], y1: y(p.a[1]), x2: p.b[0], y2: y(p.b[1]) });
-    else if (p.type === 'circle') n = svgEl('circle', { cx: p.c[0], cy: y(p.c[1]), r: p.r });
-    else if (p.type === 'arc') {
-      const at = (a) => `${p.c[0] + p.r * Math.cos((a * Math.PI) / 180)} ${y(p.c[1] + p.r * Math.sin((a * Math.PI) / 180))}`;
-      const sweep = (p.a1 - p.a0 + 360) % 360;
-      n = svgEl('path', { d: `M ${at(p.a0)} A ${p.r} ${p.r} 0 ${sweep > 180 ? 1 : 0} 0 ${at(p.a1)}` });
-    } else if (p.type === 'poly' || p.type === 'tri') n = svgEl(p.type === 'tri' ? 'polygon' : 'polyline', { points: (p.pts).map((q) => `${q[0]},${y(q[1])}`).join(' ') });
-    else {
-      n = svgEl('text', { x: p.p[0], y: y(p.p[1]), 'font-size': p.h * 1.15, 'text-anchor': p.anchor });
-      if (p.rot) n.setAttribute('transform', `rotate(${-p.rot} ${p.p[0]} ${y(p.p[1])})`);
-      n.textContent = p.text;
-    }
+    const n = primNode(p, H);
+    if (!n) continue;
     n.setAttribute('class', cls);
     if (p.dim) n.dataset.dim = p.dim;
     if (p.note) n.dataset.note = p.note;
@@ -656,6 +640,9 @@ function renderModelPanel() {
       };
       panel.append(el('label', {}, `${row.no}. ×${row.qty}`, field('name', row.name), field('material', '材料')));
     }
+    const amount = el('select', { id: 'explode' }, ...[[0, '不爆炸'], [0.5, '小'], [1, '中'], [2, '大']].map(([value, textContent]) => el('option', { value, textContent, selected: value === state.explode })));
+    amount.addEventListener('change', () => commit((s) => { s.explode = Number(amount.value); }));
+    panel.append(el('label', {}, '立體爆炸圖', amount));
     return;
   }
 
@@ -691,7 +678,8 @@ function renderModelPanel() {
     commit((s) => { s.section = { axis, at }; });
   });
   panel.append(el('h3', { textContent: '剖視圖' }), section);
-  if (state.section) {
+  if (state.section) renderStepChooser(panel);
+  if (state.section && !state.section.parts) {
     const i = AXES.indexOf(state.section.axis);
     panel.append(el('label', {}, '剖切位置', numberInput(state.section.at - bbox.min[i], (v) => commit((s) => { s.section.at = bbox.min[i] + v; }), { id: 'sectionAt' })));
   }
@@ -719,6 +707,42 @@ function renderModelPanel() {
   });
 }
 
+/** 階梯剖面:勾選要通過的孔,剖切線依序經過它們 */
+function renderStepChooser(panel) {
+  const { axis } = state.section;
+  const ai = AXES.indexOf(axis);
+  const ui = axis === 'y' ? 0 : 1;
+  const { bbox, features } = snap;
+  const holes = features.holes.filter((h) => h.axis && h.axis !== axis);
+  if (holes.length < 2) return;
+  const chosen = new Set(state.section.through || []);
+  const box = el('details', { open: chosen.size > 0 }, el('summary', { textContent: '階梯剖面 (勾選要通過的孔)' }));
+  holes.forEach((h) => {
+    const check = el('input', { type: 'checkbox', checked: chosen.has(h.id), className: 'stepHole' });
+    check.addEventListener('change', () => {
+      if (check.checked) chosen.add(h.id); else chosen.delete(h.id);
+      const picked = features.holes.filter((x) => chosen.has(x.id)).sort((a, b) => a.start[ui] - b.start[ui]);
+      // 橫向位置相同的孔只取第一個
+      const list = picked.filter((x, i) => !i || x.start[ui] - picked[i - 1].start[ui] > 1e-3);
+      commit((s) => {
+        s.section.through = [...chosen];
+        if (list.length < 2) {
+          delete s.section.parts;
+          if (list.length) s.section.at = list[0].start[ai];
+          return;
+        }
+        s.section.parts = list.map((x, i) => ({
+          at: x.start[ai],
+          to: i < list.length - 1 ? (x.start[ui] + x.radius + list[i + 1].start[ui] - list[i + 1].radius) / 2 : bbox.max[ui],
+        }));
+      });
+    });
+    const n = features.holes.indexOf(h) + 1;
+    box.append(el('label', { className: 'check' }, check, `孔 ${n}:X ${fmt(h.start[0] - bbox.min[0])},Y ${fmt(h.start[1] - bbox.min[1])},⌀${fmt(h.radius * 2)}`));
+  });
+  panel.append(box);
+}
+
 function render() {
   if (!snap) return;
   renderSheet();
@@ -727,6 +751,9 @@ function render() {
   renderDimPanel();
   renderModelPanel();
   $('#paper').value = state.paper;
+  $('#angle').value = state.angle;
+  $('#holeTable').checked = state.holeTable;
+  $('#logoClear').hidden = !state.title.logo;
   $$('[data-title]').forEach((i) => { i.value = state.title[i.dataset.title] || ''; });
   $('#undo').disabled = !undo.length;
   $('#redo').disabled = !redo.length;
@@ -770,7 +797,7 @@ if (stored?.source) {
   $('#restore').textContent = `還原上次工作 (${stored.fileName})`;
   $('#restore').onclick = () => load(stored.source, stored.fileName, stored.state);
 }
-$('#dxf').onclick = () => download(toDxf(drawn.prims), `${fileName}.dxf`, 'application/dxf');
+$('#dxf').onclick = () => download(toDxf(drawn.prims, drawn.scale), `${fileName}.dxf`, 'application/dxf');
 $('#stp').onclick = async () => {
   if (busy) return;
   const { text } = await call('step');
@@ -787,11 +814,79 @@ $('#fit').onclick = () => gestures.fit();
 $('#zoomIn').onclick = () => gestures.zoom(1.4);
 $('#zoomOut').onclick = () => gestures.zoom(1 / 1.4);
 $('#paper').onchange = (e) => commit((s) => { s.paper = e.target.value; });
+$('#angle').onchange = (e) => commit((s) => { s.angle = e.target.value; });
+$('#holeTable').onchange = (e) => commit((s) => { s.holeTable = e.target.checked; });
 $('#reset').onclick = () => commit((s) => {
   const manual = new Set(s.manual.map((m) => m.id));
   s.overrides = Object.fromEntries(Object.entries(s.overrides).filter(([id]) => manual.has(id)));
 });
-$$('[data-title]').forEach((i) => i.addEventListener('change', () => commit((s) => { s.title[i.dataset.title] = i.value; })));
+// ---- 公司圖框:公司名稱與 Logo 記在瀏覽器,之後開新圖自動帶入 ----
+const COMPANY_KEY = '2dcad:company';
+function companyDefaults() {
+  try { return JSON.parse(localStorage.getItem(COMPANY_KEY)) || {}; } catch { return {}; }
+}
+function rememberCompany() {
+  const { company, logo } = state.title;
+  try { localStorage.setItem(COMPANY_KEY, JSON.stringify({ company, logo })); } catch { /* 空間不足時略過 */ }
+}
+$$('[data-title]').forEach((i) => i.addEventListener('change', async () => {
+  if (await commit((s) => { s.title[i.dataset.title] = i.value; })) rememberCompany();
+}));
+
+/** Logo 縮小到寬 400px 以內,避免自動暫存放不下 */
+$('#logo').addEventListener('change', async () => {
+  const file = $('#logo').files[0];
+  $('#logo').value = '';
+  if (!file) return;
+  try {
+    const image = await createImageBitmap(file);
+    const k = Math.min(1, 400 / image.width, 240 / image.height);
+    const canvas = el('canvas', { width: Math.round(image.width * k), height: Math.round(image.height * k) });
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    if (await commit((s) => { s.title.logo = canvas.toDataURL('image/png'); })) rememberCompany();
+  } catch {
+    status('無法讀取這個圖片檔 (請用 PNG 或 JPG)', true);
+  }
+});
+$('#logoClear').onclick = async () => { if (await commit((s) => { delete s.title.logo; })) rememberCompany(); };
+
+// ---- 批次處理:多個 STEP → DXF + SVG,打包成 ZIP ----
+$('#batch').addEventListener('change', async () => {
+  const files = [...$('#batch').files];
+  $('#batch').value = '';
+  if (!files.length) return;
+  // 另開一個背景核心,不影響目前畫面上的圖
+  const temp = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  const ask = (args) => new Promise((resolve, reject) => {
+    temp.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.result));
+    temp.onerror = () => reject(new Error('CAD 核心載入失敗'));
+    temp.postMessage({ id: 1, cmd: 'load', ...args });
+  });
+  const out = [];
+  const failed = [];
+  const used = new Set();
+  const settings = state;
+  for (const [i, file] of files.entries()) {
+    status(`批次處理 ${i + 1}/${files.length}…`);
+    let name = file.name.replace(/\.(step|stp)$/i, '');
+    for (let k = 2; used.has(name); k++) name = `${file.name.replace(/\.(step|stp)$/i, '')}-${k}`;
+    used.add(name);
+    try {
+      const res = await ask({ text: await file.text() });
+      const s = sheet({
+        views: res.views, dims: autoDims(res, { holeTable: settings.holeTable }), overrides: {}, features: res.features, bbox: res.bbox, names: res.names,
+        paper: settings.paper, angle: settings.angle, holeTable: settings.holeTable, title: { ...settings.title, ...companyDefaults(), name },
+      });
+      out.push({ name: `${name}.dxf`, text: toDxf(s.prims, s.scale) }, { name: `${name}.svg`, text: svgFile(s) });
+    } catch (e) {
+      failed.push(`${file.name}: ${e.message}`);
+    }
+  }
+  temp.terminate();
+  if (failed.length) out.push({ name: '失敗清單.txt', text: failed.join('\n') });
+  download(zip(out), '2dcad-batch.zip', 'application/zip');
+  status(`批次完成:${files.length - failed.length} 個成功${failed.length ? `,${failed.length} 個失敗` : ''}`, failed.length > 0);
+});
 $$('[data-mode]').forEach((b) => { b.onclick = () => snap && setMode(mode === b.dataset.mode ? null : b.dataset.mode); });
 $$('[data-axis]').forEach((b) => {
   b.onclick = () => {
@@ -818,3 +913,8 @@ window.addEventListener('keydown', (e) => {
 $$('[data-need]').forEach((b) => { b.disabled = true; });
 $('#undo').disabled = $('#redo').disabled = true;
 status('請開啟 STEP 檔');
+
+// 安裝成 App 與離線使用 (僅正式版)
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
