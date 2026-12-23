@@ -77,7 +77,20 @@ export function sectionAt(section, u) {
 }
 
 /** 在上視圖畫剖切線 A-A (階梯剖面為折線) */
-export function cutLine(section, top, toPaper) {
+export function cutLine(section, top, toPaper, frontView) {
+  if (section.axis === 'z') {
+    // 水平剖切畫在前視圖上,箭頭向下看
+    const y = toPaper(frontView, [frontView.lo[0], section.at])[1];
+    const from = frontView.x - 18;
+    const to = frontView.x + frontView.w * frontView.scale + 18;
+    const list = [{ type: 'line', a: [from, y], b: [to, y], layer: 'CENTER' }];
+    for (const [x, d] of [[from, 1], [to, -1]]) {
+      list.push({ type: 'line', a: [x, y], b: [x + d * 4, y], layer: 'OUTLINE' }, { type: 'line', a: [x, y], b: [x, y - 6], layer: 'DIM' },
+        { type: 'tri', pts: [[x, y - 6], [x - 0.8, y - 3], [x + 0.8, y - 3]], layer: 'DIM' },
+        { type: 'text', p: [x - d * 3, y + 1], text: 'A', h: 4, anchor: 'middle', rot: 0, layer: 'TEXT' });
+    }
+    return list;
+  }
   const out = [];
   const front = section.axis === 'y';
   // s: 沿剖切線方向的紙面座標, t: 垂直方向
@@ -243,6 +256,80 @@ export function balloons(rows, iso, toPaper) {
     out.push({ type: 'line', a: from, b: [c[0] - Math.cos(a) * 4, c[1] - Math.sin(a) * 4], layer: 'DIM' });
     out.push({ type: 'circle', c, r: 4, layer: 'DIM' });
     out.push({ type: 'text', p: [c[0], c[1] - 1.5], text: String(row.no), h: 3.5, anchor: 'middle', rot: 0, layer: 'TEXT' });
+  }
+  return out;
+}
+
+// ---- 版次紀錄 ----
+export const revisionRows = (text) => String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-8)
+  .map((l) => { const [rev, date = '', ...note] = l.split(/[,,]/).map((x) => x.trim()); return [rev, date, note.join(',')]; });
+
+const REV_COLS = [['版次', 14], ['日期', 24], ['說明', 82]];
+
+export function revisionTable(rows, H, row = 5.5) {
+  const out = [];
+  const line = (a, b) => out.push({ type: 'line', a, b, layer: 'FRAME' });
+  const top = H - 10;
+  const n = rows.length + 1;
+  const width = REV_COLS.reduce((s, c) => s + c[1], 0);
+  for (let i = 0; i <= n; i++) line([10, top - i * row], [10 + width, top - i * row]);
+  let x = 10;
+  for (const [, w] of [...REV_COLS, ['', 0]]) { line([x, top], [x, top - n * row]); x += w; }
+  [REV_COLS.map((c) => c[0]), ...rows].forEach((cells, i) => {
+    let cx = 10;
+    cells.forEach((value, k) => {
+      let text = value;
+      while (text.length > 1 && textWidth(text, 2.8) > REV_COLS[k][1] - 2) text = text.slice(0, -1);
+      out.push({ type: 'text', p: [cx + 1.2, top - (i + 1) * row + 1.6], text, h: 2.8, anchor: 'start', rot: 0, layer: 'TEXT' });
+      cx += REV_COLS[k][1];
+    });
+  });
+  return out;
+}
+
+// ---- 輔助視圖 (斜面實形) ----
+export const auxLetter = (notes, id) => String.fromCharCode(80 + notes.filter((n) => n.type === 'aux').findIndex((n) => n.id === id));
+
+const ARROW_VIEW = { x: ['right', 1, 2], y: ['front', 0, 2], z: ['top', 0, 1] };
+
+/** n = { key, p (紙面中心) };face 來自 features.inclined */
+export function auxPrims(n, p, face, scale, views, toPaper, letter, tag) {
+  const out = [];
+  const at = (q) => [p[0] + (q[0] - face.w / 2) * scale, p[1] + (q[1] - face.h / 2) * scale];
+  const fmt = (v) => String(Math.round(v * 100) / 100 || 0);
+  const line = (a, b, layer) => out.push({ type: 'line', a, b, layer, ...tag });
+  const text = (q, t, h = 3.2, anchor = 'middle', rot = 0) => out.push({ type: 'text', p: q, text: t, h, anchor, rot, layer: 'DIM', ...tag });
+  for (const path of face.paths) for (let i = 1; i < path.length; i++) line(at(path[i - 1]), at(path[i]), 'OUTLINE');
+  for (const c of face.circles) {
+    out.push({ type: 'circle', c: at(c.c), r: c.r * scale, layer: 'OUTLINE', ...tag });
+    text([at(c.c)[0], at(c.c)[1] + c.r * scale + 1], `⌀${fmt(c.r * 2)}`);
+  }
+  const [x0, y0] = at([0, 0]);
+  const [x1, y1] = at([face.w, face.h]);
+  const arrow = (tip, a) => {
+    const q = (d) => [tip[0] + Math.cos(a + d) * 2.8, tip[1] + Math.sin(a + d) * 2.8];
+    out.push({ type: 'tri', pts: [tip, q(0.18), q(-0.18)], layer: 'DIM', ...tag });
+  };
+  // 寬與高
+  line([x0, y0 - 1], [x0, y0 - 10], 'DIM'); line([x1, y0 - 1], [x1, y0 - 10], 'DIM'); line([x0, y0 - 8], [x1, y0 - 8], 'DIM');
+  arrow([x0, y0 - 8], 0); arrow([x1, y0 - 8], Math.PI);
+  text([(x0 + x1) / 2, y0 - 6.9], fmt(face.w));
+  line([x0 - 1, y0], [x0 - 10, y0], 'DIM'); line([x0 - 1, y1], [x0 - 10, y1], 'DIM'); line([x0 - 8, y0], [x0 - 8, y1], 'DIM');
+  arrow([x0 - 8, y0], Math.PI / 2); arrow([x0 - 8, y1], -Math.PI / 2);
+  text([x0 - 9.1, (y0 + y1) / 2], fmt(face.h), 3.2, 'middle', 90);
+  text([p[0], y0 - 15], `輔助視圖 ${letter} (傾斜 ${fmt(face.tilt)}°)`, 3.5);
+  // 在看得到斜面傾角的視圖上畫觀察方向箭頭
+  const axis = ['x', 'y', 'z'][face.normal.findIndex((v) => Math.abs(v) < 1e-6)];
+  if (axis) {
+    const [name, i, j] = ARROW_VIEW[axis];
+    const v = views[name];
+    const c = toPaper(v, [face.center[i], face.center[j]]);
+    const d = [face.normal[i], face.normal[j]];
+    const tip = [c[0] + d[0] * 3, c[1] + d[1] * 3];
+    const tail = [c[0] + d[0] * 14, c[1] + d[1] * 14];
+    line(tail, tip, 'DIM');
+    arrow(tip, Math.atan2(d[1], d[0]));
+    text([c[0] + d[0] * 17, c[1] + d[1] * 17 - 1.5], letter, 4);
   }
   return out;
 }

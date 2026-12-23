@@ -6,7 +6,29 @@ import { stepNames } from './names.js';
 import { Model } from './model.js';
 import { samplePart } from './sample.js';
 
-const ready = opencascade({ locateFile: () => wasmUrl }).then(setOC);
+/** 下載核心並回報進度 (約 22 MB,第一次之後由瀏覽器快取) */
+async function download() {
+  const res = await fetch(wasmUrl);
+  if (!res.ok || !res.body) throw new Error('CAD 核心下載失敗,請檢查網路後重新整理');
+  const chunks = [];
+  let size = 0;
+  let shown = -1;
+  for (const reader = res.body.getReader(); ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+    const percent = Math.min(99, Math.floor((size / __WASM_BYTES__) * 100));
+    if (percent !== shown) { shown = percent; self.postMessage({ progress: percent }); }
+  }
+  return new Blob(chunks).arrayBuffer();
+}
+
+const ready = download().then((wasmBinary) => opencascade({ wasmBinary })).then((oc) => {
+  setOC(oc);
+  self.postMessage({ progress: 100 });
+});
+ready.catch(() => {});
 let model;
 
 let names = [];
@@ -26,6 +48,11 @@ const commands = {
     return { ...snapshot(steps || [], section, explode), source };
   },
   build: ({ steps, section, explode }) => snapshot(steps, section, explode),
+  // 組合件的單一零件另外出圖,不影響目前模型
+  part({ index }) {
+    const solid = model.current.shape.solids[index];
+    return new Model(solid.clone()).snapshot([]);
+  },
   step: async () => ({ text: await model.current.shape.blobSTEP().text() }),
 };
 

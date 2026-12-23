@@ -68,7 +68,7 @@ export class Model {
   snapshot(steps, section = null, factor = 0) {
     const { shape, features: f, warnings } = this.build(steps);
     const views = Object.fromEntries(Object.keys(VIEWS).map((v) => [v, project(shape, v)]));
-    if (section) views[section.axis === 'y' ? 'front' : 'right'] = sectionView(shape, section);
+    if (section) views[{ y: 'front', x: 'right', z: 'top' }[section.axis]] = sectionView(shape, section);
     let feats = f;
     if (factor > 0 && f.parts.length > 1) {
       const e = explode(shape, factor);

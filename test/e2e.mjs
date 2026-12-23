@@ -1,6 +1,6 @@
 // 瀏覽器端到端測試: node test/e2e.mjs [網址]
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 const { chromium, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright');
@@ -238,6 +238,29 @@ await page.setInputFiles('#logo', { name: 'logo.png', mimeType: 'image/png', buf
 await page.waitForSelector('#sheet svg image', { state: 'attached' });
 await page.screenshot({ path: `${out}/table.png` });
 
+console.log('step: v1.5');
+// 版次、配合公差、上視圖剖面、直接下載 PDF
+await set('[data-title="name"]', '中文品名');
+await page.fill('[data-title="revisions"]', 'A, 2026-12-01, 初版'); await page.press('[data-title="revisions"]', 'Tab'); await page.waitForTimeout(200);
+assert.ok((await all()).includes('初版'), '版次');
+await page.selectOption('#section', 'z'); await page.waitForTimeout(300); await done();
+assert.ok((await all()).includes('剖面 A-A'), '上視圖剖面');
+await page.selectOption('#section', ''); await page.waitForTimeout(300); await done();
+await page.click('#sheet text.DIM:text-is("⌀20")');
+await page.selectOption('#fitClass', 'h6'); await page.waitForTimeout(200);
+assert.ok((await all()).includes('⌀20 h6 (0/-0.013)'), '配合公差');
+const [pdfFile] = await Promise.all([page.waitForEvent('download'), page.click('#pdf')]);
+const pdf = await readFile(await pdfFile.path());
+assert.ok(pdf.subarray(0, 8).toString() === '%PDF-1.4' && pdf.length > 5000, 'PDF');
+await writeFile(`${out}/direct.pdf`, pdf);
+
+// 組合件:各零件出圖
+await page.setInputFiles('#file', 'test/fixtures/assembly.step');
+await page.waitForFunction(() => /已載入 assembly/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
+const [partsZip] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#parts')]);
+const partsBytes = await readFile(await partsZip.path());
+for (const ext of ['.dxf', '.svg', '.pdf', '全部零件.pdf']) assert.ok(partsBytes.includes(ext), ext);
+
 console.log('step: batch');
 // 批次處理
 const [bundle] = await Promise.all([
@@ -245,7 +268,7 @@ const [bundle] = await Promise.all([
   page.setInputFiles('#batch', ['test/fixtures/assembly.step', 'test/fixtures/assembly.step']),
 ]);
 const bytes = await readFile(await bundle.path());
-for (const name of ['assembly.dxf', 'assembly.svg', 'assembly-2.dxf']) assert.ok(bytes.includes(name), name);
+for (const name of ['assembly.dxf', 'assembly.svg', 'assembly.pdf', 'assembly-2.dxf']) assert.ok(bytes.includes(name), name);
 assert.ok(!bytes.includes('失敗清單'), '批次全部成功');
 
 console.log('step: offline');
