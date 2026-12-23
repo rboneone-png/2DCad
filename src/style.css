@@ -28,7 +28,21 @@ aside label > input { flex: 1; min-width: 0; }
 .grid input { width: 100%; min-width: 0; }
 .note { color: #7a8393; font-size: 12px; }
 .warn { color: #9a5b00; background: #fff4dc; border-radius: 6px; padding: 6px 8px; }
-#dimPanel:not(:empty) { border: 2px solid #1c64d9; border-radius: 8px; padding: 0 8px 8px; margin-top: 8px; }
+#canvas { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+#dimPanel:not(:empty) { position: absolute; top: 8px; right: 8px; width: min(300px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto;
+  background: #fff; border: 2px solid #1c64d9; border-radius: 8px; padding: 0 10px 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .18); }
+#dimPanel label { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+#dimPanel label > input, #dimPanel label > select { flex: 1; min-width: 0; }
+#dimPanel textarea { width: 100%; font: inherit; border: 1px solid #c3cad5; border-radius: 6px; padding: 4px 8px; resize: vertical; }
+.panelHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.panelHead h3 { font-size: 14px; }
+/* 窄螢幕:修改框固定在畫面下方,上面仍看得到圖 */
+@media (max-width: 800px) {
+  #dimPanel:not(:empty) { position: fixed; inset: auto 0 0 0; width: auto; max-height: 42vh; border-radius: 12px 12px 0 0; z-index: 10; }
+  #dimPanel label { margin: 3px 0; }
+}
+/* 16px 以下的輸入框在手機上聚焦時會自動放大整頁 */
+@media (pointer: coarse) { #dimPanel input, #dimPanel textarea, #dimPanel select { font-size: 16px; } }
 @media (max-width: 800px) { body { height: auto; } main { flex-direction: column; } #board { height: 70vh; } aside { width: auto; } }
 
 /* 圖面 */
@@ -39,6 +53,7 @@ svg .DIM { stroke: #0b6b50; stroke-width: .18; fill: none; }
 svg polygon.DIM { fill: #0b6b50; stroke: none; }
 svg text, svg text.DIM { stroke: none; fill: #111; }
 svg text.DIM { fill: #0b6b50; cursor: move; }
+svg text.userText { cursor: move; }
 svg .override { fill: #c1121f !important; }
 svg .stale { fill: #e07a00 !important; }
 svg .selected { stroke: #1c64d9; }
@@ -51,8 +66,8 @@ svg text.snapName { fill: #e6007e; pointer-events: none; }
 svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: none; }
 
 @media print {
-  header, #tools, aside { display: none !important; }
-  body, main, #board, #sheet { display: block; height: auto; min-height: 0; background: #fff; padding: 0; margin: 0; }
+  header, #tools, aside, #dimPanel { display: none !important; }
+  body, main, #board, #canvas, #sheet { display: block; height: auto; min-height: 0; background: #fff; padding: 0; margin: 0; }
   #sheet svg { display: block; width: 100%; height: auto; max-height: 100vh; }
   svg .DIM { stroke: #111; }
   svg polygon.DIM { fill: #111; stroke: none; }
@@ -60,5 +75,5 @@ svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: non
   svg .selected { stroke: #0b6b50; }
   #overlay { display: none; }
   svg .grab { display: none; }
-  svg .override, svg .stale, svg text.DIM, svg text.selected { fill: #111 !important; }
+  svg .override, svg .stale, svg text.DIM, svg text.selected, svg text.userText.selected { fill: #111 !important; }
 }

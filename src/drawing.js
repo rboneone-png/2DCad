@@ -225,7 +225,7 @@ function dimPrims(d, v, o) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [] }) {
   const L = layout(views, paper);
   const prims = [];
   for (const [name, v] of Object.entries(L.views)) {
@@ -243,8 +243,15 @@ export function sheet({ views, dims, overrides, paper, title }) {
     if (!o.deleted && L.views[d.view]) prims.push(...dimPrims(d, L.views[d.view], o));
   }
 
-  // 圖框與標題欄
+  // 使用者文字 (座標為紙面 mm,第一行的左下角);換紙張時限制在圖紙內
   const { W, H } = L;
+  for (const n of notes) {
+    const x = Math.min(Math.max(n.p[0], 2), W - 8);
+    const y = Math.min(Math.max(n.p[1], 2), H - 6);
+    n.text.split('\n').forEach((t, i) => prims.push({ type: 'text', p: [x, y - i * n.h * 1.4], text: t, h: n.h, anchor: 'start', rot: 0, layer: 'TEXT', note: n.id }));
+  }
+
+  // 圖框與標題欄
   const line = (a, b) => prims.push({ type: 'line', a, b, layer: 'FRAME' });
   const rect = (x0, y0, x1, y1) => { line([x0, y0], [x1, y0]); line([x1, y0], [x1, y1]); line([x1, y1], [x0, y1]); line([x0, y1], [x0, y0]); };
   const text = (p, t, h = 3, anchor = 'start') => prims.push({ type: 'text', p, text: t, h, anchor, rot: 0, layer: 'TEXT' });

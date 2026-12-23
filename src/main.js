@@ -23,7 +23,7 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => status('CAD 核心載入失敗,請重新整理頁面', true);
 
-const blankState = () => ({ steps: [], overrides: {}, manual: [], paper: 'A3', title: { date: new Date().toLocaleDateString('sv') } });
+const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], paper: 'A3', title: { date: new Date().toLocaleDateString('sv') } });
 let state = blankState();
 let source = null; // 原始 STEP 文字
 let fileName = 'part';
@@ -139,13 +139,13 @@ const svgEl = (tag, attrs) => {
 
 function renderSheet() {
   dims = currentDims();
-  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, paper: state.paper, title: state.title });
+  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, notes: state.notes, paper: state.paper, title: state.title });
   const { W, H } = drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
   const y = (v) => H - v;
   for (const p of drawn.prims) {
-    const cls = [p.layer, p.dim === selected && p.dim ? 'selected' : '', p.override ? 'override' : '', p.stale ? 'stale' : ''].filter(Boolean).join(' ');
+    const cls = [p.layer, selected && (p.dim === selected || p.note === selected) ? 'selected' : '', p.note ? 'userText' : '', p.override ? 'override' : '', p.stale ? 'stale' : ''].filter(Boolean).join(' ');
     let n;
     if (p.type === 'line') n = svgEl('line', { x1: p.a[0], y1: y(p.a[1]), x2: p.b[0], y2: y(p.b[1]) });
     else if (p.type === 'circle') n = svgEl('circle', { cx: p.c[0], cy: y(p.c[1]), r: p.r });
@@ -161,6 +161,7 @@ function renderSheet() {
     }
     n.setAttribute('class', cls);
     if (p.dim) n.dataset.dim = p.dim;
+    if (p.note) n.dataset.note = p.note;
     svg.append(n);
     if (p.dim && p.type === 'line') {
       const grab = n.cloneNode();
@@ -279,12 +280,13 @@ function setMode(next) {
   picks = [];
   hoverSnap = null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : mode === 'text' ? '點圖面上要放文字的位置 (Esc 取消)' : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
   if (snap) renderSheet();
 }
 
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
 function startAction(e) {
+  if (mode === 'text') return { end: addNote, cancel() {} };
   if (mode) {
     hover(e);
     return {
@@ -293,9 +295,58 @@ function startAction(e) {
       cancel: () => { hoverSnap = null; drawOverlay(); },
     };
   }
-  const hit = document.elementFromPoint(e.clientX, e.clientY);
-  const id = hit?.dataset?.dim || (hit?.classList.contains('grab') ? hit.previousSibling?.dataset?.dim : null);
-  return id ? dragDim(e, id) : null;
+  const hit = pickAt(e.clientX, e.clientY, e.pointerType === 'mouse' ? 0 : 14);
+  if (!hit) return null;
+  return hit.note ? dragNote(e, hit.note) : dragDim(e, hit.dim);
+}
+
+/** 找指標下的尺寸或文字;觸控時手指不準,往周圍多找一圈 */
+function pickAt(x, y, slack) {
+  const offsets = [[0, 0]];
+  for (const r of slack ? [slack / 2, slack] : []) for (let a = 0; a < 8; a++) offsets.push([r * Math.cos((a * Math.PI) / 4), r * Math.sin((a * Math.PI) / 4)]);
+  for (const [dx, dy] of offsets) {
+    const n = document.elementFromPoint(x + dx, y + dy);
+    if (n?.dataset?.note) return { note: n.dataset.note };
+    const dim = n?.dataset?.dim || (n?.classList.contains('grab') ? n.previousSibling?.dataset?.dim : null);
+    if (dim) return { dim };
+  }
+  return null;
+}
+
+// ---- 文字 ----
+async function addNote(e) {
+  const p = gestures.toSvg(e.clientX, e.clientY);
+  const id = `t${Date.now().toString(36)}`;
+  setMode(null);
+  selected = id;
+  await commit((s) => s.notes.push({ id, p: [p.x, drawn.H - p.y], text: '文字', h: 4 }));
+  $('#noteText')?.select();
+}
+
+function dragNote(e, id) {
+  const ctm = $('#sheet svg').getScreenCTM().inverse();
+  const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm);
+  const start = point(e);
+  const note = state.notes.find((n) => n.id === id);
+  let to = null;
+  selected = id;
+  return {
+    move(ev) {
+      const p = point(ev);
+      const d = [p.x - start.x, start.y - p.y];
+      if (!to && Math.hypot(...d) < 0.8) return;
+      to = [note.p[0] + d[0], note.p[1] + d[1]];
+      const keep = state.notes;
+      state.notes = keep.map((n) => (n.id === id ? { ...n, p: to } : n));
+      renderSheet();
+      state.notes = keep;
+    },
+    end() {
+      if (to) commit((s) => { s.notes.find((n) => n.id === id).p = to; }).then(render);
+      else render();
+    },
+    cancel() { to = null; render(); },
+  };
 }
 
 /** 拖曳尺寸;尺寸線靠近同方向的其他尺寸線時自動對齊 */
@@ -390,10 +441,12 @@ const numberInput = (value, onChange, props = {}) => {
 function renderDimPanel() {
   const panel = $('#dimPanel');
   panel.replaceChildren();
+  const note = state.notes.find((n) => n.id === selected);
+  if (note) { renderNotePanel(panel, note); return; }
   const d = dims.find((x) => x.id === selected);
   if (!d || state.overrides[d.id]?.deleted) return;
   const o = state.overrides[d.id] || {};
-  panel.append(el('h3', { textContent: `尺寸 ${label(d, o)}` }));
+  panel.append(panelHead(`尺寸 ${label(d, o)}`));
   const edit = editor(d);
   if (edit) {
     panel.append(el('label', {}, '改 3D 模型', numberInput(valueOf(d), (v) => (v > 0 || d.link?.type === 'holepos' ? addStep(edit(v)) : false), { id: 'dimValue' })));
@@ -412,8 +465,37 @@ function renderDimPanel() {
     field('tol', '公差', '±0.05'),
     field('prefix', '前綴', d.count > 1 ? `${d.count}×` : '例如 M6'),
     field('suffix', '後綴', d.note?.trim() || ''),
-    field('text', '覆寫文字', '紅色表示與模型不一致'),
-    el('button', { textContent: '刪除此尺寸', id: 'delete', onclick: remove }),
+    field('text', '顯示文字', '只改圖面,會標紅色'),
+    el('button', { textContent: '刪除此尺寸', id: 'delete', onpointerdown: keepFocus, onclick: remove }),
+  );
+}
+
+// 按鈕不搶走輸入框焦點,避免 change 事件重畫面板而讓點擊落空
+const keepFocus = (e) => e.preventDefault();
+
+function panelHead(title) {
+  const close = el('button', { textContent: '完成', id: 'closePanel', onpointerdown: keepFocus });
+  close.onclick = () => {
+    document.activeElement?.blur();
+    setTimeout(() => { selected = null; render(); });
+  };
+  return el('div', { className: 'panelHead' }, el('h3', { textContent: title }), close);
+}
+
+function renderNotePanel(panel, note) {
+  const set = (change) => commit((s) => change(s.notes.find((n) => n.id === note.id), s));
+  const text = el('textarea', { id: 'noteText', rows: 3, value: note.text });
+  text.addEventListener('change', () => set((n, s) => {
+    if (text.value.trim()) n.text = text.value;
+    else s.notes = s.notes.filter((x) => x !== n);
+  }));
+  const size = el('select', { id: 'noteSize' }, ...[2.5, 3, 4, 5, 7, 10].map((v) => el('option', { value: v, textContent: `${v} mm`, selected: v === note.h })));
+  size.addEventListener('change', () => set((n) => { n.h = Number(size.value); }));
+  panel.append(
+    panelHead('文字'),
+    text,
+    el('label', {}, '字高', size),
+    el('button', { textContent: '刪除文字', id: 'delete', onpointerdown: keepFocus, onclick: remove }),
   );
 }
 
@@ -422,7 +504,8 @@ function remove() {
   if (!id) return;
   selected = null;
   commit((s) => {
-    if (s.manual.some((m) => m.id === id)) {
+    if (s.notes.some((n) => n.id === id)) s.notes = s.notes.filter((n) => n.id !== id);
+    else if (s.manual.some((m) => m.id === id)) {
       s.manual = s.manual.filter((m) => m.id !== id);
       delete s.overrides[id];
     } else s.overrides[id] = { ...s.overrides[id], deleted: true };
@@ -534,7 +617,7 @@ $$('[data-axis]').forEach((b) => {
   };
 });
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input')) return;
+  if (e.target.matches('input, textarea, select')) return;
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) { e.preventDefault(); history(undo, redo); }
   else if ((e.ctrlKey || e.metaKey) && (key === 'y' || key === 'z')) { e.preventDefault(); history(redo, undo); }

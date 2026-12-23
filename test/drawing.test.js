@@ -35,6 +35,15 @@ test('修改後尺寸 id 穩定、數值更新', () => {
   assert.equal(label(after.find((d) => d.id === 'ov:x')), '120');
 });
 
+test('使用者文字:多行、輸出到 DXF、超出圖紙時拉回', () => {
+  const snap = model.snapshot([]);
+  const s = sheet({ views: snap.views, dims: [], overrides: {}, paper: 'A4', title: {}, notes: [{ id: 't1', p: [900, 900], text: '去毛邊\nA2', h: 5 }] });
+  const lines = s.prims.filter((p) => p.note === 't1');
+  assert.deepEqual(lines.map((p) => p.text), ['去毛邊', 'A2']);
+  assert.ok(lines[0].p[0] < s.W && lines[0].p[1] < s.H && lines[1].p[1] < lines[0].p[1]);
+  assert.match(toDxf(s.prims), /\nA2\n/);
+});
+
 test('DXF 與圖面', () => {
   const snap = model.snapshot([]);
   const s = sheet({ views: snap.views, dims: autoDims(snap), overrides: { 'ov:x': { tol: '±0.1' } }, paper: 'A3', title: { name: '測試件' } });
