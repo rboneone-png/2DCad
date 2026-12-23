@@ -142,7 +142,7 @@ function dimPrims(d, v, o) {
   const text = label(d, o);
   const H = 3.2;
   const tag = { dim: d.id, override: Boolean(o.text), stale: d.stale };
-  const line = (a, b) => out.push({ type: 'line', a, b, layer: 'DIM', ...tag });
+  const line = (a, b, extra) => out.push({ type: 'line', a, b, layer: 'DIM', ...tag, ...extra });
   const arrow = (tip, angle) => {
     const p = (a, r) => [tip[0] + Math.cos(a) * r, tip[1] + Math.sin(a) * r];
     out.push({ type: 'tri', pts: [tip, p(angle + 0.18, 2.8), p(angle - 0.18, 2.8)], layer: 'DIM', ...tag });
@@ -173,7 +173,7 @@ function dimPrims(d, v, o) {
       const s = Math.sign(level - dotn(p)) || 1;
       line([p[0] + n[0] * s, p[1] + n[1] * s], [end[0] + n[0] * s * 1.5, end[1] + n[1] * s * 1.5]);
     }
-    line(qa, qb);
+    line(qa, qb, { main: d.kind });
     const ang = Math.atan2(qb[1] - qa[1], qb[0] - qa[0]);
     arrow(qa, ang);
     arrow(qb, ang + Math.PI);
