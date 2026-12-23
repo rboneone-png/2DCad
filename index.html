@@ -6,12 +6,17 @@
   <title>2DCad — STEP 自動尺寸圖</title>
   <style id="pageStyle"></style>
   <link rel="stylesheet" href="/src/style.css">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <meta name="theme-color" content="#1c64d9">
 </head>
 <body>
   <header>
     <b>2DCad</b>
     <label class="btn primary">開啟 STEP<input id="file" type="file" accept=".step,.stp" hidden></label>
     <button id="sample">範例零件</button>
+    <label class="btn" title="一次處理多個 STEP,下載 DXF 與 SVG 壓縮檔">批次<input id="batch" type="file" accept=".step,.stp" multiple hidden></label>
     <label class="btn">開啟專案<input id="project" type="file" accept=".json" hidden></label>
     <button id="save" data-need>存專案</button>
     <button id="restore" class="primary" hidden></button>
@@ -44,6 +49,8 @@
         <button data-mode="detail">局部放大</button>
         <span class="sep"></span>
         <select id="paper"><option>A4</option><option selected>A3</option><option>A2</option></select>
+        <select id="angle" title="投影法"><option value="third">第三角法</option><option value="first">第一角法</option></select>
+        <label class="check"><input id="holeTable" type="checkbox">孔表</label>
         <button id="reset" title="還原所有刪除與拖曳過的自動尺寸">還原自動標註</button>
         <button id="zoomOut" title="縮小">－</button>
         <button id="zoomIn" title="放大">＋</button>
@@ -61,6 +68,9 @@
       <div id="modelPanel"></div>
       <details>
         <summary>標題欄</summary>
+        <label>公司名稱<input data-title="company"></label>
+        <label>公司 Logo<input id="logo" type="file" accept="image/png,image/jpeg"></label>
+        <button id="logoClear" hidden>移除 Logo</button>
         <label>品名<input data-title="name"></label>
         <label>材料<input data-title="material"></label>
         <label>通用公差<input data-title="tolerance" list="tolList" placeholder="例如 ISO 2768-m"></label>

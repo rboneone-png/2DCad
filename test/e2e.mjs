@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright');
+const { chromium, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright');
 const url = process.argv[2] || 'http://localhost:4173/';
 const out = process.env.SHOTS || 'test-results';
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -208,6 +208,66 @@ await page.waitForFunction(() => /已載入 assembly/.test(document.querySelecto
 await set('#bom1-name', '底板');
 assert.ok((await page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent))).includes('底板'), '零件表');
 await page.screenshot({ path: `${out}/assembly.png` });
+
+console.log('step: explode');
+// 爆炸圖 (目前開著組合件)
+const iso = () => page.$$eval('#sheet svg circle.DIM', (n) => n.map((c) => c.getAttribute('cx') + ',' + c.getAttribute('cy')).join());
+const before3 = await iso();
+await page.selectOption('#explode', '2'); await page.waitForTimeout(300); await done();
+assert.notEqual(await iso(), before3, '爆炸圖');
+
+console.log('step: table');
+// 第一角法、孔表、階梯剖面、公司圖框
+await page.click('#sample');
+await page.waitForFunction(() => /已載入 範例零件/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
+const all = () => page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent));
+await page.selectOption('#angle', 'first'); await page.waitForTimeout(200);
+assert.ok((await all()).includes('第一角法'), '第一角法');
+await page.check('#holeTable'); await page.waitForTimeout(200);
+assert.ok((await all()).includes('A1') && (await all()).includes('編號'), '孔表');
+await page.selectOption('#section', 'y'); await page.waitForTimeout(200); await done();
+await page.click('summary:text("階梯剖面")');
+await page.locator('.stepHole').nth(0).check(); await page.waitForTimeout(300); await done();
+await page.locator('.stepHole').nth(2).check(); await page.waitForTimeout(300); await done();
+assert.match(await page.textContent('#status'), /完成/, '階梯剖面');
+assert.ok(await page.locator('#sheet line.HATCH').count() > 3);
+if (!(await page.isVisible('[data-title="company"]'))) await page.click('summary:text("標題欄")');
+await set('[data-title="company"]', '測試公司');
+const png = await page.screenshot({ clip: { x: 0, y: 0, width: 80, height: 30 } });
+await page.setInputFiles('#logo', { name: 'logo.png', mimeType: 'image/png', buffer: png });
+await page.waitForSelector('#sheet svg image', { state: 'attached' });
+await page.screenshot({ path: `${out}/table.png` });
+
+console.log('step: batch');
+// 批次處理
+const [bundle] = await Promise.all([
+  page.waitForEvent('download', { timeout: 120000 }),
+  page.setInputFiles('#batch', ['test/fixtures/assembly.step', 'test/fixtures/assembly.step']),
+]);
+const bytes = await readFile(await bundle.path());
+for (const name of ['assembly.dxf', 'assembly.svg', 'assembly-2.dxf']) assert.ok(bytes.includes(name), name);
+assert.ok(!bytes.includes('失敗清單'), '批次全部成功');
+
+console.log('step: offline');
+// 離線:service worker 存好檔案後,斷網重新整理仍可使用
+await page.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 60000 });
+await page.context().setOffline(true);
+await page.reload();
+await page.click('#sample');
+await page.waitForSelector('#sheet svg text.DIM', { timeout: 60000 }).catch(async (e) => { console.log('offline status:', await page.textContent('#status'), errors.slice(-5)); throw e; });
+await page.context().setOffline(false);
+
+console.log('step: phone');
+// 手機版面:圖面要佔畫面一半以上
+const phone = await browser.newPage({ ...devices['Pixel 7'] });
+await phone.goto(url);
+await phone.tap('#sample');
+await phone.waitForSelector('#sheet svg text.DIM', { timeout: 90000 });
+const size = await phone.locator('#sheet').boundingBox();
+const screen = phone.viewportSize();
+assert.ok(size.height > screen.height * 0.5, `手機圖面高度 ${size.height}/${screen.height}`);
+await phone.screenshot({ path: `${out}/phone.png` });
+await phone.close();
 
 assert.deepEqual(errors.filter((e) => !/WebGL|GPU/.test(e) && !/STEP|step/i.test(e)), []);
 await browser.close();
