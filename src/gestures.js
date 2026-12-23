@@ -40,6 +40,8 @@ export function createGestures(host, handlers) {
   host.addEventListener('pointerdown', (e) => {
     if (!svg()) return;
     e.preventDefault();
+    // preventDefault 會讓輸入框保持焦點,這裡主動移開,讓剛輸入的值生效
+    document.activeElement?.blur?.();
     try { host.setPointerCapture(e.pointerId); } catch { /* 指標已結束 */ }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
     if (pointers.size === 1) {
@@ -98,6 +100,8 @@ export function createGestures(host, handlers) {
   host.addEventListener('pointerup', (e) => end(e, false));
   host.addEventListener('pointercancel', (e) => end(e, true));
   host.addEventListener('pointerleave', () => { if (!pointers.size) handlers.hover(null); });
+  // 抬起手指後瀏覽器會補送 click;面板剛好在手指下時會誤觸輸入框,所以擋掉
+  host.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   host.addEventListener('contextmenu', (e) => e.preventDefault());
   host.addEventListener('wheel', (e) => {
     if (!svg()) return;

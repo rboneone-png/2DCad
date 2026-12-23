@@ -106,6 +106,34 @@ await page.click('#delete');
 await page.waitForTimeout(200);
 assert.equal((await texts()).length, count, '刪除');
 
+// 文字:新增、修改、拖曳、刪除、復原
+await page.click('#sheet text.DIM:text-is("60")');
+assert.ok(await page.isVisible('#canvas #dimPanel #dimValue'), '點尺寸跳出修改框');
+await page.click('#closePanel');
+await page.waitForTimeout(200);
+assert.equal(await page.locator('#closePanel').count(), 0, '關閉修改框');
+await page.click('[data-mode="text"]');
+const area = await page.locator('#sheet').boundingBox();
+await page.mouse.click(area.x + area.width * 0.45, area.y + area.height * 0.62);
+await page.fill('#noteText', '去毛邊\nSUS304');
+// 直接點圖面 (不按完成) 也要保留剛輸入的文字
+await page.mouse.click(area.x + 30, area.y + 30);
+await page.waitForTimeout(200);
+const notes = () => page.$$eval('#sheet svg text.userText', (n) => n.map((x) => x.textContent));
+assert.deepEqual(await notes(), ['去毛邊', 'SUS304'], '新增文字');
+const note = page.locator('#sheet text.userText').first();
+const from = await note.boundingBox();
+await page.mouse.move(from.x + 4, from.y + from.height / 2);
+await page.mouse.down(); await page.mouse.move(from.x + 64, from.y + from.height / 2, { steps: 4 }); await page.mouse.up();
+await page.waitForTimeout(200);
+assert.ok((await note.boundingBox()).x > from.x + 40, '拖曳文字');
+await page.selectOption('#noteSize', '7');
+await page.click('#delete');
+await page.waitForTimeout(200);
+assert.deepEqual(await notes(), [], '刪除文字');
+await page.click('#undo'); await page.waitForTimeout(200);
+assert.deepEqual(await notes(), ['去毛邊', 'SUS304'], '復原文字');
+
 const project = await save('#save');
 const dxf = await save('#dxf');
 assert.match(dxf, /AC1009/);
@@ -120,6 +148,7 @@ await page.reload();
 await page.setInputFiles('#project', { name: 'p.2dcad.json', mimeType: 'application/json', buffer: Buffer.from(project) });
 await page.waitForSelector('#sheet svg text.DIM', { timeout: 90000 });
 assert.ok((await texts()).includes('120 ±0.1'), '開啟專案');
+assert.equal(await page.locator('#sheet text.userText').count(), 2, '專案保留文字');
 await page.setInputFiles('#file', { name: 'a.step', mimeType: 'application/step', buffer: Buffer.from(await save('#stp')) });
 await page.waitForFunction(() => /已載入 a/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
 assert.ok((await texts()).includes('120'), '開啟 STEP');
