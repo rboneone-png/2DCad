@@ -1,5 +1,5 @@
 // 輸出 AutoCAD R12 ASCII DXF
-const LAYERS = { OUTLINE: [7, 'CONTINUOUS'], HIDDEN: [8, 'HIDDEN'], DIM: [3, 'CONTINUOUS'], FRAME: [7, 'CONTINUOUS'], TEXT: [2, 'CONTINUOUS'] };
+const LAYERS = { CENTER: [1, 'CENTER'], OUTLINE: [7, 'CONTINUOUS'], HIDDEN: [8, 'HIDDEN'], DIM: [3, 'CONTINUOUS'], FRAME: [7, 'CONTINUOUS'], TEXT: [2, 'CONTINUOUS'] };
 
 // R12 沒有 Unicode 編碼,非 ASCII 字元用 \U+XXXX 表示
 const encode = (s) => [...s.replaceAll('⌀', '%%c').replaceAll('±', '%%p').replaceAll('°', '%%d').replaceAll('×', 'x')]
@@ -14,7 +14,8 @@ export function toDxf(prims) {
   const xy = (p, c = 0) => g(10 + c, n(p[0]), 20 + c, n(p[1]), 30 + c, 0);
   g(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC');
   g(0, 'SECTION', 2, 'TABLES');
-  g(0, 'TABLE', 2, 'LTYPE', 70, 2);
+  g(0, 'TABLE', 2, 'LTYPE', 70, 3);
+  g(0, 'LTYPE', 2, 'CENTER', 70, 0, 3, 'Center', 72, 65, 73, 4, 40, 11, 49, 8, 49, -1, 49, 1, 49, -1);
   g(0, 'LTYPE', 2, 'CONTINUOUS', 70, 0, 3, 'Solid', 72, 65, 73, 0, 40, 0);
   g(0, 'LTYPE', 2, 'HIDDEN', 70, 0, 3, 'Hidden', 72, 65, 73, 2, 40, 3, 49, 2, 49, -1);
   g(0, 'ENDTAB', 0, 'TABLE', 2, 'LAYER', 70, Object.keys(LAYERS).length);

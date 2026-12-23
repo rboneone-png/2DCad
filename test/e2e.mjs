@@ -9,6 +9,7 @@ const out = process.env.SHOTS || 'test-results';
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, acceptDownloads: true });
 const errors = [];
+page.on('dialog', (d) => d.accept());
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 const texts = () => page.$$eval('#sheet svg text.DIM', (n) => n.map((x) => x.textContent));
@@ -134,6 +135,34 @@ assert.deepEqual(await notes(), [], '刪除文字');
 await page.click('#undo'); await page.waitForTimeout(200);
 assert.deepEqual(await notes(), ['去毛邊', 'SUS304'], '復原文字');
 
+// 引線、粗糙度、幾何公差、基準、螺紋
+const tapSheet = async (fx, fy) => { const a = await page.locator('#sheet').boundingBox(); await page.mouse.click(a.x + a.width * fx, a.y + a.height * fy); await page.waitForTimeout(150); };
+const corner = () => page.evaluate(() => {
+  const svg = document.querySelector('#sheet svg');
+  const l = [...svg.querySelectorAll('line.OUTLINE')].find((x) => x.getAttribute('y1') === x.getAttribute('y2'));
+  const q = new DOMPoint(+l.getAttribute('x1'), +l.getAttribute('y1')).matrixTransform(svg.getScreenCTM());
+  return [q.x, q.y];
+});
+for (const [mode, spot] of [['leader', [0.6, 0.55]], ['gdt', [0.62, 0.62]], ['datum', [0.45, 0.56]]]) {
+  await page.click(`[data-mode="${mode}"]`);
+  const [x, y] = await corner();
+  await page.mouse.click(x, y); await page.waitForTimeout(150);
+  await tapSheet(...spot);
+  assert.ok(await page.isVisible('#dimPanel'), mode);
+  await page.click('#closePanel'); await page.waitForTimeout(150);
+}
+await page.click('[data-mode="rough"]');
+await tapSheet(0.3, 0.58);
+await page.fill('#noteText', '1.6'); await page.click('#closePanel'); await page.waitForTimeout(200);
+assert.ok((await page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent))).includes('Ra 1.6'), '粗糙度');
+await page.click('#sheet text.DIM:text-is("5×⌀10")');
+await page.selectOption('#thread', 'M12'); await page.waitForTimeout(200);
+assert.ok((await texts()).includes('5×M12×1.75'), `螺紋 ${await texts()}`);
+await page.click('#closePanel'); await page.waitForTimeout(150);
+await page.fill('[data-title="tolerance"]', 'ISO 2768-m').catch(async () => { await page.click('summary:text("標題欄")'); await page.fill('[data-title="tolerance"]', 'ISO 2768-m'); });
+await page.press('[data-title="tolerance"]', 'Tab'); await page.waitForTimeout(200);
+assert.ok(await page.locator('#sheet line.CENTER').count() > 5, '中心線');
+
 const project = await save('#save');
 const dxf = await save('#dxf');
 assert.match(dxf, /AC1009/);
@@ -145,10 +174,14 @@ await page.emulateMedia({ media: 'screen' });
 
 // 重新整理後開啟專案與 STEP
 await page.reload();
+await page.click('#restore');
+await page.waitForSelector('#sheet svg text.DIM', { timeout: 90000 });
+assert.ok((await texts()).includes('5×M12×1.75'), '還原自動暫存');
+await page.reload();
 await page.setInputFiles('#project', { name: 'p.2dcad.json', mimeType: 'application/json', buffer: Buffer.from(project) });
 await page.waitForSelector('#sheet svg text.DIM', { timeout: 90000 });
 assert.ok((await texts()).includes('120 ±0.1'), '開啟專案');
-assert.equal(await page.locator('#sheet text.userText').count(), 2, '專案保留文字');
+assert.equal(await page.locator('#sheet text.userText').count(), 6, '專案保留文字與註解');
 await page.setInputFiles('#file', { name: 'a.step', mimeType: 'application/step', buffer: Buffer.from(await save('#stp')) });
 await page.waitForFunction(() => /已載入 a/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
 assert.ok((await texts()).includes('120'), '開啟 STEP');

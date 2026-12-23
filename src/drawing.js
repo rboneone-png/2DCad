@@ -1,4 +1,6 @@
 // 第三角法工程圖:版面、自動標註、輸出成線段/圓/文字等圖元 (單位: 紙面 mm, y 向上)
+import { textWidth, textBox, overlapArea, centerlines, threadArcs, notePrims, THREAD_PITCH } from './annot.js';
+
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
 export const VIEW_AXES = { front: [0, 2], top: [0, 1], right: [1, 2] };
@@ -23,7 +25,7 @@ export function layout(views, paper) {
   const [W, H] = PAPERS[paper];
   const e = Object.fromEntries(Object.entries(views).map(([k, g]) => [k, extent(g)]));
   const left = 45;
-  const bottom = 68;
+  const bottom = 76;
   const gap = 38;
   const fitW = (W - left - gap - 40) / Math.max(e.front.w + e.right.w, 1e-6);
   const fitH = (H - bottom - gap - 40) / Math.max(e.front.h + e.top.h, 1e-6);
@@ -119,6 +121,7 @@ export function autoDims({ views, features, bbox }) {
     const view = VIEW_OF_AXIS[h.axis];
     lead(`dia:${Math.min(...g.map((x) => x.id))}`, view, 'dia', uv(view, h.start), h.radius, {
       count: g.length,
+      centers: g.map((x) => uv(view, x.start)),
       note: h.through ? '' : ` DP${fmt(h.depth)}`,
       link: { type: 'holedia', ids: g.map((x) => x.id) },
     });
@@ -154,14 +157,37 @@ export function valueOf(d) {
 export function label(d, o = {}) {
   const sign = { dia: '⌀', r: 'R', note: 'C' }[d.kind] || '';
   const count = d.count > 1 ? `${d.count}×` : '';
-  const body = o.text || `${sign}${fmt(valueOf(d))}`;
+  const thread = o.thread && d.kind === 'dia' ? `${o.thread}×${THREAD_PITCH[o.thread]}` : null;
+  const body = o.text || thread || `${sign}${fmt(valueOf(d))}`;
   return `${o.prefix ?? count}${body}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? d.note ?? ''}`;
 }
 
-const textWidth = (s, h) => [...s].reduce((w, c) => w + (c.charCodeAt(0) > 255 && c !== '⌀' ? 1 : 0.62) * h, 0);
+const drag0 = (o) => Boolean(o.drag && (o.drag[0] || o.drag[1]));
+const isLinear = (d) => d.kind === 'h' || d.kind === 'v' || d.kind === 'aligned';
+
+/** 引線標註自動找不重疊的方向與長度 */
+function placeLeader(d, v, o, boxes, W, H) {
+  if (drag0(o)) return dimPrims(d, v, o);
+  const base = d.angle ?? (d.kind === 'note' ? Math.PI / 4 : -Math.PI / 4);
+  // 圓角與倒角的箭頭固定在特徵上,只能改長度
+  const fixed = d.kind === 'note' || (d.kind === 'r' && d.angle !== undefined);
+  const turns = fixed ? [0] : [0, 90, -90, 180, 45, -45, 135, -135];
+  let best = null;
+  for (const len of [9, 16, 24, 32]) {
+    for (const turn of turns) {
+      const prims = dimPrims(d, v, o, { angle: base + (turn * Math.PI) / 180, len });
+      const box = textBox(prims.find((p) => p.type === 'text'));
+      let score = boxes.reduce((s, b) => s + overlapArea(box, b), 0);
+      if (box[0] < 11 || box[1] < 11 || box[2] > W - 11 || box[3] > H - 11) score += 1000;
+      if (!best || score < best.score) best = { score, prims };
+      if (score === 0) return prims;
+    }
+  }
+  return best.prims;
+}
 
 /** 單一尺寸 → 圖元 */
-function dimPrims(d, v, o) {
+function dimPrims(d, v, o, place = null) {
   const out = [];
   const [dx, dy] = o.drag || [0, 0];
   const text = label(d, o);
@@ -203,16 +229,23 @@ function dimPrims(d, v, o) {
     arrow(qa, ang);
     arrow(qb, ang + Math.PI);
     const slide = dx * t[0] + dy * t[1];
-    const mid = [(qa[0] + qb[0]) / 2 + t[0] * slide + n[0] * 1.1, (qa[1] + qb[1]) / 2 + t[1] * slide + n[1] * 1.1];
+    const span = Math.hypot(qb[0] - qa[0], qb[1] - qa[1]);
+    const w = textWidth(text, H);
+    // 文字放不下時移到尺寸線外側
+    const out2 = !drag0(o) && w > span - 5 ? span / 2 + w / 2 + 3.5 : 0;
+    const k = slide + out2 * (Math.sign((qb[0] - qa[0]) * t[0] + (qb[1] - qa[1]) * t[1]) || 1);
+    const mid = [(qa[0] + qb[0]) / 2 + t[0] * k + n[0] * 1.1, (qa[1] + qb[1]) / 2 + t[1] * k + n[1] * 1.1];
+    if (out2) line(qb, [mid[0] - n[0] * 1.1, mid[1] - n[1] * 1.1]);
     put(mid, 'middle', (Math.atan2(t[1], t[0]) * 180) / Math.PI);
     return out;
   }
 
   const c = toPaper(v, d.c);
   const r = d.r * v.scale;
-  const angle = d.angle ?? (d.kind === 'note' ? Math.PI / 4 : -Math.PI / 4);
+  const angle = place?.angle ?? d.angle ?? (d.kind === 'note' ? Math.PI / 4 : -Math.PI / 4);
+  const len = place?.len ?? 9;
   const onEdge = [c[0] + r * Math.cos(angle), c[1] + r * Math.sin(angle)];
-  const elbow = [onEdge[0] + Math.cos(angle) * 9 + dx, onEdge[1] + Math.sin(angle) * 9 + dy];
+  const elbow = [onEdge[0] + Math.cos(angle) * len + dx, onEdge[1] + Math.sin(angle) * len + dy];
   const right = elbow[0] >= c[0];
   // 拖曳後箭頭仍指向圓周上最靠近文字的方向
   const a2 = d.kind === 'note' || (d.kind === 'r' && d.angle !== undefined) ? angle : Math.atan2(elbow[1] - c[1], elbow[0] - c[0]);
@@ -225,7 +258,7 @@ function dimPrims(d, v, o) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [] }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null }) {
   const L = layout(views, paper);
   const prims = [];
   for (const [name, v] of Object.entries(L.views)) {
@@ -238,17 +271,28 @@ export function sheet({ views, dims, overrides, paper, title, notes = [] }) {
       }
     }
   }
-  for (const d of dims) {
-    const o = overrides[d.id] || {};
-    if (!o.deleted && L.views[d.view]) prims.push(...dimPrims(d, L.views[d.view], o));
-  }
+  if (features) prims.push(...centerlines(features, L.views, toPaper));
 
-  // 使用者文字 (座標為紙面 mm,第一行的左下角);換紙張時限制在圖紙內
   const { W, H } = L;
+  const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view]);
+  const boxes = [];
+  const put = (list) => {
+    prims.push(...list);
+    for (const p of list) if (p.type === 'text') boxes.push(textBox(p));
+  };
+  // 線性尺寸位置固定,先放;註解次之;引線標註最後找空位
+  for (const d of visible.filter(isLinear)) put(dimPrims(d, L.views[d.view], overrides[d.id] || {}));
+  // 使用者註解 (座標為紙面 mm);換紙張時限制在圖紙內
   for (const n of notes) {
-    const x = Math.min(Math.max(n.p[0], 2), W - 8);
-    const y = Math.min(Math.max(n.p[1], 2), H - 6);
-    n.text.split('\n').forEach((t, i) => prims.push({ type: 'text', p: [x, y - i * n.h * 1.4], text: t, h: n.h, anchor: 'start', rot: 0, layer: 'TEXT', note: n.id }));
+    const p = [Math.min(Math.max(n.p[0], 2), W - 8), Math.min(Math.max(n.p[1], 2), H - 6)];
+    const tip = n.tip && L.views[n.tip.view] ? toPaper(L.views[n.tip.view], n.tip.uv) : null;
+    put(notePrims(n, p, tip, { note: n.id, stale: n.stale }));
+  }
+  for (const d of visible.filter((x) => !isLinear(x))) {
+    const o = overrides[d.id] || {};
+    const v = L.views[d.view];
+    put(placeLeader(d, v, o, boxes, W, H));
+    if (o.thread) prims.push(...threadArcs(d, v, o.thread, toPaper, { dim: d.id }));
   }
 
   // 圖框與標題欄
@@ -268,8 +312,14 @@ export function sheet({ views, dims, overrides, paper, title, notes = [] }) {
   text([x + 82, 27], '第三角法', 3);
   text([x + 82, 19], '繪圖', 2.5);
   text([x + 92, 19], title.author || '-', 3);
+  rect(x, 38, W - 10, 50);
+  line([x + 80, 38], [x + 80, 50]);
+  text([x + 2, 45.5], '通用公差', 2.5);
+  text([x + 4, 40.5], title.tolerance || '-', 3.5);
+  text([x + 82, 45.5], '表面處理', 2.5);
+  text([x + 84, 40.5], title.finish || '-', 3.5);
   text([x + 82, 13], '日期', 2.5);
   text([x + 92, 13], title.date || '-', 3);
-  for (const [name, v] of Object.entries(L.views)) text([v.x + (v.w * v.scale) / 2, name === 'front' || name === 'right' ? 43 : H - 15], NAMES[name], 3, 'middle');
+  for (const [name, v] of Object.entries(L.views)) text([v.x + (v.w * v.scale) / 2, name === 'front' || name === 'right' ? 55 : H - 15], NAMES[name], 3, 'middle');
   return { ...L, prims };
 }

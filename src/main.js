@@ -1,6 +1,7 @@
 import { autoDims, sheet, label, valueOf, fmt, toPaper, VIEW_AXES, AXES } from './drawing.js';
 import { toDxf } from './dxf.js';
 import { createViewer } from './view3d.js';
+import { THREAD_PITCH, GDT_SYMBOLS } from './annot.js';
 import { snapData, findSnap, findCurve, isOnGeometry, SNAP_NAMES } from './snap.js';
 import { createGestures } from './gestures.js';
 
@@ -55,6 +56,7 @@ async function commit(change) {
   redo = [];
   state = next;
   render();
+  autosave();
   return true;
 }
 
@@ -84,7 +86,30 @@ async function history(from, to) {
   state = next;
   selected = null;
   render();
+  autosave();
 }
+
+// ---- 自動存檔 ----
+const AUTO_KEY = '2dcad:auto';
+let dirty = false;
+
+function projectData() {
+  return { app: '2dcad', version: 1, fileName, source, state };
+}
+
+function autosave(changed = true) {
+  if (changed) dirty = true;
+  try {
+    localStorage.setItem(AUTO_KEY, JSON.stringify(projectData()));
+    $('#saved').textContent = '已自動暫存';
+  } catch {
+    $('#saved').textContent = '檔案太大,無法自動暫存,請用「存專案」';
+  }
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
 
 async function load(text, name, saved) {
   if (busy) return;
@@ -103,6 +128,9 @@ async function load(text, name, saved) {
     gestures.fit();
     viewer.show(snap);
     render();
+    dirty = false;
+    autosave(false);
+    $('#restore').hidden = true;
     status(`已載入 ${name}`);
   } catch (e) {
     status(e.message, true);
@@ -123,6 +151,11 @@ function currentDims() {
   return [...auto, ...manual];
 }
 
+// 引線指到的點若已不在圖形上 (模型改過),以橘色提醒
+function currentNotes() {
+  return state.notes.map((n) => ({ ...n, stale: Boolean(n.tip) && !isOnGeometry(dataOf(n.tip.view), n.tip.uv) }));
+}
+
 const snapCache = new WeakMap();
 function dataOf(name) {
   const view = snap.views[name];
@@ -139,7 +172,7 @@ const svgEl = (tag, attrs) => {
 
 function renderSheet() {
   dims = currentDims();
-  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, notes: state.notes, paper: state.paper, title: state.title });
+  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, notes: currentNotes(), features: snap.features, paper: state.paper, title: state.title });
   const { W, H } = drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
@@ -278,15 +311,16 @@ function addManual(dim) {
 function setMode(next) {
   mode = next;
   picks = [];
+  pendingTip = null;
   hoverSnap = null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : mode === 'text' ? '點圖面上要放文字的位置 (Esc 取消)' : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
   if (snap) renderSheet();
 }
 
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
 function startAction(e) {
-  if (mode === 'text') return { end: addNote, cancel() {} };
+  if (NOTE_MODES[mode]) return noteAction(e);
   if (mode) {
     hover(e);
     return {
@@ -313,13 +347,50 @@ function pickAt(x, y, slack) {
   return null;
 }
 
-// ---- 文字 ----
-async function addNote(e) {
+// ---- 註解 ----
+// needsTip: 先點指向的位置,再點放置位置
+const NOTE_MODES = {
+  text: { needsTip: false, make: () => ({ text: '文字', h: 4 }) },
+  leader: { needsTip: true, make: () => ({ text: '註解', h: 4 }) },
+  rough: { needsTip: false, snaps: true, make: () => ({ text: '3.2', h: 3 }) },
+  gdt: { needsTip: true, make: () => ({ sym: 'flat', tol: '0.05', datum: '', h: 3.5 }) },
+  datum: { needsTip: true, make: () => ({ text: 'A', h: 3.5 }) },
+};
+let pendingTip = null;
+
+function paperPoint(e) {
   const p = gestures.toSvg(e.clientX, e.clientY);
+  return [p.x, drawn.H - p.y];
+}
+
+function noteAction(e) {
+  const info = NOTE_MODES[mode];
+  const picking = (info.needsTip && !pendingTip) || info.snaps;
+  if (picking) hover(e);
+  return {
+    move: (ev) => { if (picking) hover(ev); },
+    end: (ev) => {
+      if (info.needsTip && !pendingTip) {
+        const hit = locate(ev);
+        hoverSnap = null;
+        if (hit) { pendingTip = { view: hit.view, uv: hit.p }; $('#hint').textContent = '再點文字要放的位置'; }
+        drawOverlay();
+        return;
+      }
+      const hit = info.snaps ? locate(ev) : null;
+      const at = hit ? toPaper(drawn.views[hit.view], hit.p) : paperPoint(ev);
+      addNote(at);
+    },
+    cancel: () => { hoverSnap = null; drawOverlay(); },
+  };
+}
+
+async function addNote(p) {
   const id = `t${Date.now().toString(36)}`;
+  const note = { id, type: mode, p, ...NOTE_MODES[mode].make(), ...(pendingTip ? { tip: pendingTip } : {}) };
   setMode(null);
   selected = id;
-  await commit((s) => s.notes.push({ id, p: [p.x, drawn.H - p.y], text: '文字', h: 4 }));
+  await commit((s) => s.notes.push(note));
   $('#noteText')?.select();
 }
 
@@ -461,6 +532,15 @@ function renderDimPanel() {
     }));
     return el('label', {}, name, input);
   };
+  if (d.kind === 'dia') {
+    const thread = el('select', { id: 'thread' }, el('option', { value: '', textContent: '無' }),
+      ...Object.keys(THREAD_PITCH).map((m) => el('option', { value: m, textContent: m, selected: o.thread === m })));
+    thread.addEventListener('change', () => commit((s) => {
+      s.overrides[d.id] = { ...s.overrides[d.id], thread: thread.value };
+      if (!thread.value) delete s.overrides[d.id].thread;
+    }));
+    panel.append(el('label', {}, '螺紋', thread));
+  }
   panel.append(
     field('tol', '公差', '±0.05'),
     field('prefix', '前綴', d.count > 1 ? `${d.count}×` : '例如 M6'),
@@ -482,21 +562,39 @@ function panelHead(title) {
   return el('div', { className: 'panelHead' }, el('h3', { textContent: title }), close);
 }
 
+const NOTE_NAMES = { text: '文字', leader: '引線註解', rough: '表面粗糙度', gdt: '幾何公差', datum: '基準' };
+
 function renderNotePanel(panel, note) {
   const set = (change) => commit((s) => change(s.notes.find((n) => n.id === note.id), s));
-  const text = el('textarea', { id: 'noteText', rows: 3, value: note.text });
-  text.addEventListener('change', () => set((n, s) => {
-    if (text.value.trim()) n.text = text.value;
-    else s.notes = s.notes.filter((x) => x !== n);
-  }));
-  const size = el('select', { id: 'noteSize' }, ...[2.5, 3, 4, 5, 7, 10].map((v) => el('option', { value: v, textContent: `${v} mm`, selected: v === note.h })));
-  size.addEventListener('change', () => set((n) => { n.h = Number(size.value); }));
-  panel.append(
-    panelHead('文字'),
-    text,
-    el('label', {}, '字高', size),
-    el('button', { textContent: '刪除文字', id: 'delete', onpointerdown: keepFocus, onclick: remove }),
-  );
+  const type = note.type || 'text';
+  const input = (key, id, props = {}) => {
+    const n = el('input', { id, value: note[key] ?? '', ...props });
+    n.addEventListener('change', () => set((x) => { x[key] = n.value.trim(); }));
+    return n;
+  };
+  const choose = (key, id, options) => {
+    const n = el('select', { id }, ...options.map(([value, textContent]) => el('option', { value, textContent, selected: String(value) === String(note[key]) })));
+    n.addEventListener('change', () => set((x) => { x[key] = key === 'h' ? Number(n.value) : n.value; }));
+    return n;
+  };
+  panel.append(panelHead(NOTE_NAMES[type]));
+  if (type === 'text' || type === 'leader') {
+    const text = el('textarea', { id: 'noteText', rows: 3, value: note.text });
+    text.addEventListener('change', () => set((n, s) => {
+      if (text.value.trim()) n.text = text.value;
+      else s.notes = s.notes.filter((x) => x !== n);
+    }));
+    panel.append(text, el('label', {}, '字高', choose('h', 'noteSize', [2.5, 3, 4, 5, 7, 10].map((v) => [v, `${v} mm`]))));
+  } else if (type === 'rough') {
+    panel.append(el('label', {}, 'Ra 值 (µm)', input('text', 'noteText')));
+  } else if (type === 'gdt') {
+    panel.append(
+      el('label', {}, '項目', choose('sym', 'gdtSym', Object.entries(GDT_SYMBOLS))),
+      el('label', {}, '公差值', input('tol', 'noteText')),
+      el('label', {}, '基準', input('datum', 'gdtDatum', { placeholder: '例如 A (可空白)' })),
+    );
+  } else panel.append(el('label', {}, '基準代號', input('text', 'noteText', { maxLength: 2 })));
+  panel.append(el('button', { textContent: '刪除', id: 'delete', onpointerdown: keepFocus, onclick: remove }));
 }
 
 function remove() {
@@ -585,7 +683,19 @@ pick($('#project'), (text) => {
   }
 });
 $('#sample').onclick = () => load(null, '範例零件');
-$('#save').onclick = () => download(JSON.stringify({ app: '2dcad', version: 1, fileName, source, state }), `${fileName}.2dcad.json`, 'application/json');
+$('#save').onclick = () => {
+  download(JSON.stringify(projectData()), `${fileName}.2dcad.json`, 'application/json');
+  dirty = false;
+};
+
+const stored = (() => {
+  try { return JSON.parse(localStorage.getItem(AUTO_KEY)); } catch { return null; }
+})();
+if (stored?.source) {
+  $('#restore').hidden = false;
+  $('#restore').textContent = `還原上次工作 (${stored.fileName})`;
+  $('#restore').onclick = () => load(stored.source, stored.fileName, stored.state);
+}
 $('#dxf').onclick = () => download(toDxf(drawn.prims), `${fileName}.dxf`, 'application/dxf');
 $('#stp').onclick = async () => {
   if (busy) return;
