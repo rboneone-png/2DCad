@@ -41,13 +41,38 @@ export function layout(views, paper) {
 
 export const toPaper = (v, [u, w]) => [v.x + (u - v.lo[0]) * v.scale, v.y + (w - v.lo[1]) * v.scale];
 
+/**
+ * 延伸線要接到實際圖形上:在量測座標 (i) 相同的圖形點中,挑最靠近尺寸線那一側的點。
+ * 實線優先,沒有才用虛線;都找不到就維持原點。
+ */
+function attach(geo, p, i, side) {
+  const j = 1 - i;
+  const sign = side === 'b' || side === 'l' ? 1 : -1;
+  for (const list of [geo.visible, geo.hidden]) {
+    const hits = list.flatMap((g) => {
+      if (g.t === 'line' || g.t === 'poly') return [g.p[0], g.p.at(-1)];
+      const angles = g.t === 'arc' ? [g.a0, g.a1] : [0, 90, 180, 270];
+      return angles.map((a) => [g.c[0] + g.r * Math.cos((a * Math.PI) / 180), g.c[1] + g.r * Math.sin((a * Math.PI) / 180)]);
+    }).filter((q) => Math.abs(q[i] - p[i]) < 1e-3);
+    if (hits.length) {
+      const q = hits.reduce((best, h) => (sign * h[j] < sign * best[j] ? h : best));
+      return i === 0 ? [p[0], q[1]] : [q[0], p[1]];
+    }
+  }
+  return p;
+}
+
 /** 依特徵產生尺寸;id 盡量穩定,讓使用者的調整在改模型後仍然保留 */
 export function autoDims({ views, features, bbox }) {
   const dims = [];
   const ext = Object.fromEntries(['front', 'top', 'right'].map((k) => [k, extent(views[k])]));
   const stack = {};
   const next = (view, side) => (stack[view + side] = (stack[view + side] ?? -1) + 1);
-  const linear = (id, view, kind, p1, p2, side, link) => {
+  const linear = (id, view, kind, from, to, side, link) => {
+    const i = kind === 'h' ? 0 : 1;
+    const p1 = attach(views[view], from, i, side);
+    // 孔的定位尺寸終點是孔中心,不需移動
+    const p2 = link?.type === 'holepos' ? to : attach(views[view], to, i, side);
     const e = ext[view];
     const n = next(view, side);
     const edge = { b: e.lo[1], t: e.hi[1], l: e.lo[0], r: e.hi[0] }[side];
