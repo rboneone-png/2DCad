@@ -1,6 +1,8 @@
 import { autoDims, sheet, label, valueOf, fmt, toPaper, VIEW_AXES, AXES } from './drawing.js';
 import { toDxf } from './dxf.js';
 import { createViewer } from './view3d.js';
+import { THREAD_PITCH, GDT_SYMBOLS } from './annot.js';
+import { detailLetter } from './views.js';
 import { snapData, findSnap, findCurve, isOnGeometry, SNAP_NAMES } from './snap.js';
 import { createGestures } from './gestures.js';
 
@@ -23,7 +25,7 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => status('CAD 核心載入失敗,請重新整理頁面', true);
 
-const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], paper: 'A3', title: { date: new Date().toLocaleDateString('sv') } });
+const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], section: null, bom: {}, paper: 'A3', title: { date: new Date().toLocaleDateString('sv') } });
 let state = blankState();
 let source = null; // 原始 STEP 文字
 let fileName = 'part';
@@ -55,15 +57,16 @@ async function commit(change) {
   redo = [];
   state = next;
   render();
+  autosave();
   return true;
 }
 
 async function apply(next) {
-  if (JSON.stringify(next.steps) === JSON.stringify(state.steps)) return true;
+  if (JSON.stringify([next.steps, next.section]) === JSON.stringify([state.steps, state.section])) return true;
   busy = true;
   status('計算中…');
   try {
-    snap = await call('build', { steps: next.steps });
+    snap = await call('build', { steps: next.steps, section: next.section });
     viewer.show(snap);
     status('完成');
     return true;
@@ -84,14 +87,37 @@ async function history(from, to) {
   state = next;
   selected = null;
   render();
+  autosave();
 }
+
+// ---- 自動存檔 ----
+const AUTO_KEY = '2dcad:auto';
+let dirty = false;
+
+function projectData() {
+  return { app: '2dcad', version: 1, fileName, source, state };
+}
+
+function autosave(changed = true) {
+  if (changed) dirty = true;
+  try {
+    localStorage.setItem(AUTO_KEY, JSON.stringify(projectData()));
+    $('#saved').textContent = '已自動暫存';
+  } catch {
+    $('#saved').textContent = '檔案太大,無法自動暫存,請用「存專案」';
+  }
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
 
 async function load(text, name, saved) {
   if (busy) return;
   busy = true;
   status('讀取中…');
   try {
-    const res = await call('load', { text, steps: saved?.steps });
+    const res = await call('load', { text, steps: saved?.steps, section: saved?.section });
     snap = res;
     source = res.source;
     fileName = name;
@@ -103,6 +129,9 @@ async function load(text, name, saved) {
     gestures.fit();
     viewer.show(snap);
     render();
+    dirty = false;
+    autosave(false);
+    $('#restore').hidden = true;
     status(`已載入 ${name}`);
   } catch (e) {
     status(e.message, true);
@@ -123,6 +152,11 @@ function currentDims() {
   return [...auto, ...manual];
 }
 
+// 引線指到的點若已不在圖形上 (模型改過),以橘色提醒
+function currentNotes() {
+  return state.notes.map((n) => ({ ...n, stale: Boolean(n.tip) && !isOnGeometry(dataOf(n.tip.view), n.tip.uv) }));
+}
+
 const snapCache = new WeakMap();
 function dataOf(name) {
   const view = snap.views[name];
@@ -139,7 +173,7 @@ const svgEl = (tag, attrs) => {
 
 function renderSheet() {
   dims = currentDims();
-  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, notes: state.notes, paper: state.paper, title: state.title });
+  drawn = sheet({ views: snap.views, dims, overrides: state.overrides, notes: currentNotes(), features: snap.features, section: snap.section, bom: state.bom, paper: state.paper, title: state.title });
   const { W, H } = drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
@@ -163,7 +197,7 @@ function renderSheet() {
     if (p.dim) n.dataset.dim = p.dim;
     if (p.note) n.dataset.note = p.note;
     svg.append(n);
-    if (p.dim && p.type === 'line') {
+    if ((p.dim || p.note) && (p.type === 'line' || p.type === 'circle')) {
       const grab = n.cloneNode();
       grab.setAttribute('class', 'grab');
       svg.append(grab);
@@ -278,15 +312,16 @@ function addManual(dim) {
 function setMode(next) {
   mode = next;
   picks = [];
+  pendingTip = null;
   hoverSnap = null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : mode === 'text' ? '點圖面上要放文字的位置 (Esc 取消)' : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
   if (snap) renderSheet();
 }
 
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
 function startAction(e) {
-  if (mode === 'text') return { end: addNote, cancel() {} };
+  if (NOTE_MODES[mode]) return noteAction(e);
   if (mode) {
     hover(e);
     return {
@@ -313,13 +348,65 @@ function pickAt(x, y, slack) {
   return null;
 }
 
-// ---- 文字 ----
-async function addNote(e) {
+// ---- 註解 ----
+// needsTip: 先點指向的位置,再點放置位置
+const NOTE_MODES = {
+  text: { needsTip: false, make: () => ({ text: '文字', h: 4 }) },
+  leader: { needsTip: true, make: () => ({ text: '註解', h: 4 }) },
+  rough: { needsTip: false, snaps: true, make: () => ({ text: '3.2', h: 3 }) },
+  gdt: { needsTip: true, make: () => ({ sym: 'flat', tol: '0.05', datum: '', h: 3.5 }) },
+  datum: { needsTip: true, make: () => ({ text: 'A', h: 3.5 }) },
+  detail: { needsTip: true, snaps: false },
+};
+let pendingTip = null;
+
+function paperPoint(e) {
   const p = gestures.toSvg(e.clientX, e.clientY);
+  return [p.x, drawn.H - p.y];
+}
+
+function noteAction(e) {
+  const info = NOTE_MODES[mode];
+  const picking = (info.needsTip && !pendingTip) || info.snaps;
+  if (picking) hover(e);
+  return {
+    move: (ev) => { if (picking) hover(ev); },
+    end: (ev) => {
+      if (mode === 'detail') { const hit = locate(ev); hoverSnap = null; if (hit) addDetail(hit); else drawOverlay(); return; }
+      if (info.needsTip && !pendingTip) {
+        const hit = locate(ev);
+        hoverSnap = null;
+        if (hit) { pendingTip = { view: hit.view, uv: hit.p }; $('#hint').textContent = '再點文字要放的位置'; }
+        drawOverlay();
+        return;
+      }
+      const hit = info.snaps ? locate(ev) : null;
+      const at = hit ? toPaper(drawn.views[hit.view], hit.p) : paperPoint(ev);
+      addNote(at);
+    },
+    cancel: () => { hoverSnap = null; drawOverlay(); },
+  };
+}
+
+async function addDetail(hit) {
   const id = `t${Date.now().toString(36)}`;
+  const v = drawn.views[hit.view];
+  // 預設放在右視圖右邊的空白;不夠寬就放右側中間,之後可拖曳
+  const right = drawn.views.right;
+  const edge = right.x + right.w * right.scale;
+  const p = drawn.W - 10 - edge >= 70 ? [edge + 36, right.y + 30] : [drawn.W - 45, drawn.H / 2];
+  const note = { id, type: 'detail', view: hit.view, c: hit.p, r: 10 / v.scale, k: 3, p };
   setMode(null);
   selected = id;
-  await commit((s) => s.notes.push({ id, p: [p.x, drawn.H - p.y], text: '文字', h: 4 }));
+  await commit((s) => s.notes.push(note));
+}
+
+async function addNote(p) {
+  const id = `t${Date.now().toString(36)}`;
+  const note = { id, type: mode, p, ...NOTE_MODES[mode].make(), ...(pendingTip ? { tip: pendingTip } : {}) };
+  setMode(null);
+  selected = id;
+  await commit((s) => s.notes.push(note));
   $('#noteText')?.select();
 }
 
@@ -418,6 +505,8 @@ const addStep = (ops) => commit((s) => { if (ops.length) s.steps.push(ops); });
 /** 尺寸能否改模型;回傳 (新值) => ops */
 function editor(d) {
   if (d.link?.type === 'holedia') return (v) => d.link.ids.map((id) => holeOp(holeById(id), { newRadius: v / 2 }));
+  if (d.link?.type === 'fillet') return (v) => d.link.points.map((point) => ({ type: 'fillet', point, radius: d.link.radius, newRadius: v }));
+  if (d.link?.type === 'chamfer') return (v) => d.link.points.map((point) => ({ type: 'chamfer', point, size: d.link.size, newSize: v }));
   if (d.link?.type === 'holepos') return (v) => moveOps(d.link.ids, d.link.axis, v - valueOf(d));
   if (d.kind !== 'h' && d.kind !== 'v') return null;
   if (d.stale) return null;
@@ -447,9 +536,9 @@ function renderDimPanel() {
   if (!d || state.overrides[d.id]?.deleted) return;
   const o = state.overrides[d.id] || {};
   panel.append(panelHead(`尺寸 ${label(d, o)}`));
-  const edit = editor(d);
+  const edit = snap.features.parts.length > 1 ? null : editor(d);
   if (edit) {
-    panel.append(el('label', {}, '改 3D 模型', numberInput(valueOf(d), (v) => (v > 0 || d.link?.type === 'holepos' ? addStep(edit(v)) : false), { id: 'dimValue' })));
+    panel.append(el('label', {}, '改 3D 模型', numberInput(valueOf(d), (v) => (v > 0 || d.link?.type === 'holepos' || (v === 0 && ['fillet', 'chamfer'].includes(d.link?.type)) ? addStep(edit(v)) : false), { id: 'dimValue' })));
     if (d.link?.type === 'holepos') panel.append(el('p', { className: 'note', textContent: '這是孔的位置:改數值會移動孔。' }));
   } else panel.append(el('p', { className: 'note', textContent: d.stale ? '模型已變更,此手動尺寸的位置可能不正確,建議刪除重標。' : '此尺寸只能改標註,不能改模型。' }));
   const field = (key, name, placeholder) => {
@@ -461,6 +550,15 @@ function renderDimPanel() {
     }));
     return el('label', {}, name, input);
   };
+  if (d.kind === 'dia') {
+    const thread = el('select', { id: 'thread' }, el('option', { value: '', textContent: '無' }),
+      ...Object.keys(THREAD_PITCH).map((m) => el('option', { value: m, textContent: m, selected: o.thread === m })));
+    thread.addEventListener('change', () => commit((s) => {
+      s.overrides[d.id] = { ...s.overrides[d.id], thread: thread.value };
+      if (!thread.value) delete s.overrides[d.id].thread;
+    }));
+    panel.append(el('label', {}, '螺紋', thread));
+  }
   panel.append(
     field('tol', '公差', '±0.05'),
     field('prefix', '前綴', d.count > 1 ? `${d.count}×` : '例如 M6'),
@@ -482,21 +580,51 @@ function panelHead(title) {
   return el('div', { className: 'panelHead' }, el('h3', { textContent: title }), close);
 }
 
+const NOTE_NAMES = { text: '文字', leader: '引線註解', rough: '表面粗糙度', gdt: '幾何公差', datum: '基準' };
+
 function renderNotePanel(panel, note) {
   const set = (change) => commit((s) => change(s.notes.find((n) => n.id === note.id), s));
-  const text = el('textarea', { id: 'noteText', rows: 3, value: note.text });
-  text.addEventListener('change', () => set((n, s) => {
-    if (text.value.trim()) n.text = text.value;
-    else s.notes = s.notes.filter((x) => x !== n);
-  }));
-  const size = el('select', { id: 'noteSize' }, ...[2.5, 3, 4, 5, 7, 10].map((v) => el('option', { value: v, textContent: `${v} mm`, selected: v === note.h })));
-  size.addEventListener('change', () => set((n) => { n.h = Number(size.value); }));
-  panel.append(
-    panelHead('文字'),
-    text,
-    el('label', {}, '字高', size),
-    el('button', { textContent: '刪除文字', id: 'delete', onpointerdown: keepFocus, onclick: remove }),
-  );
+  const type = note.type || 'text';
+  const input = (key, id, props = {}) => {
+    const n = el('input', { id, value: note[key] ?? '', ...props });
+    n.addEventListener('change', () => set((x) => { x[key] = n.value.trim(); }));
+    return n;
+  };
+  const choose = (key, id, options) => {
+    const n = el('select', { id }, ...options.map(([value, textContent]) => el('option', { value, textContent, selected: String(value) === String(note[key]) })));
+    n.addEventListener('change', () => set((x) => { x[key] = key === 'h' || key === 'k' ? Number(n.value) : n.value; }));
+    return n;
+  };
+  if (type === 'detail') {
+    const radius = el('input', { id: 'detailR', type: 'number', min: 1, step: 'any', value: fmt(note.r) });
+    radius.addEventListener('change', () => set((x) => { if (Number(radius.value) > 0) x.r = Number(radius.value); }));
+    panel.append(
+      panelHead(`局部放大 ${detailLetter(state.notes, note.id)}`),
+      el('label', {}, '圈選半徑', radius),
+      el('label', {}, '放大倍率', choose('k', 'detailK', [2, 3, 4, 5, 8, 10].map((v) => [v, `${v} 倍`]))),
+      el('p', { className: 'note', textContent: '拖曳放大圖可移動位置。' }),
+      el('button', { textContent: '刪除', id: 'delete', onpointerdown: keepFocus, onclick: remove }),
+    );
+    return;
+  }
+  panel.append(panelHead(NOTE_NAMES[type]));
+  if (type === 'text' || type === 'leader') {
+    const text = el('textarea', { id: 'noteText', rows: 3, value: note.text });
+    text.addEventListener('change', () => set((n, s) => {
+      if (text.value.trim()) n.text = text.value;
+      else s.notes = s.notes.filter((x) => x !== n);
+    }));
+    panel.append(text, el('label', {}, '字高', choose('h', 'noteSize', [2.5, 3, 4, 5, 7, 10].map((v) => [v, `${v} mm`]))));
+  } else if (type === 'rough') {
+    panel.append(el('label', {}, 'Ra 值 (µm)', input('text', 'noteText')));
+  } else if (type === 'gdt') {
+    panel.append(
+      el('label', {}, '項目', choose('sym', 'gdtSym', Object.entries(GDT_SYMBOLS))),
+      el('label', {}, '公差值', input('tol', 'noteText')),
+      el('label', {}, '基準', input('datum', 'gdtDatum', { placeholder: '例如 A (可空白)' })),
+    );
+  } else panel.append(el('label', {}, '基準代號', input('text', 'noteText', { maxLength: 2 })));
+  panel.append(el('button', { textContent: '刪除', id: 'delete', onpointerdown: keepFocus, onclick: remove }));
 }
 
 function remove() {
@@ -518,11 +646,55 @@ function renderModelPanel() {
   panel.replaceChildren();
   for (const w of new Set(warnings)) panel.append(el('p', { className: 'warn', textContent: w }));
 
+  if (drawn.rows.length) {
+    panel.append(el('h3', { textContent: `零件表 (${features.parts.length} 件)` }), el('p', { className: 'note', textContent: '組合件只能檢視與標註,不能修改模型。' }));
+    for (const row of drawn.rows) {
+      const field = (key, placeholder) => {
+        const input = el('input', { value: state.bom[row.key]?.[key] || '', placeholder, id: `bom${row.no}-${key}` });
+        input.addEventListener('change', () => commit((s) => { s.bom[row.key] = { ...s.bom[row.key], [key]: input.value }; }));
+        return input;
+      };
+      panel.append(el('label', {}, `${row.no}. ×${row.qty}`, field('name', row.name), field('material', '材料')));
+    }
+    return;
+  }
+
   panel.append(el('h3', { textContent: '外形尺寸' }));
   AXES.forEach((axis, i) => {
     const size = bbox.max[i] - bbox.min[i];
     panel.append(el('label', {}, ['長 X', '寬 Y', '高 Z'][i], numberInput(size, (v) => addStep([{ type: 'stretch', axis, from: bbox.min[i], to: bbox.max[i], delta: v - size }]), { id: `size-${axis}` })));
   });
+
+  const corners = [['fillet', '圓角 R', features.fillets.filter((f) => f.editable), 'radius', 'newRadius'], ['chamfer', '倒角 C', features.chamfers, 'size', 'newSize']];
+  for (const [type, name, list, key, newKey] of corners) {
+    const groups = new Map();
+    for (const f of list) {
+      const id = `${f.axis} 向 ${fmt(f[key])}`;
+      groups.set(id, [...(groups.get(id) || []), f]);
+    }
+    for (const [id, g] of groups) {
+      panel.append(el('label', {}, `${name} (${g.length} 處, ${id.split(' ')[0].toUpperCase()} 向)`,
+        numberInput(g[0][key], (v) => v >= 0 && addStep(g.map((f) => ({ type, point: f.point, [key]: f[key], [newKey]: v }))), { id: `${type}-${g[0].axis}`, min: 0 })));
+    }
+  }
+
+  // 剖視圖
+  const section = el('select', { id: 'section' }, ...[['', '不剖切'], ['y', '前視圖剖面'], ['x', '右視圖剖面']].map(([value, textContent]) => el('option', { value, textContent, selected: value === (state.section?.axis || '') })));
+  section.addEventListener('change', () => {
+    const axis = section.value;
+    if (!axis) { commit((s) => { s.section = null; }); return; }
+    const i = AXES.indexOf(axis);
+    // 預設通過第一個軸向與剖面平行的孔,否則取中間
+    const center = (bbox.min[i] + bbox.max[i]) / 2;
+    const hole = features.holes.filter((h) => h.axis !== axis).sort((a, b) => Math.abs(a.start[i] - center) - Math.abs(b.start[i] - center))[0];
+    const at = hole ? hole.start[i] : center;
+    commit((s) => { s.section = { axis, at }; });
+  });
+  panel.append(el('h3', { textContent: '剖視圖' }), section);
+  if (state.section) {
+    const i = AXES.indexOf(state.section.axis);
+    panel.append(el('label', {}, '剖切位置', numberInput(state.section.at - bbox.min[i], (v) => commit((s) => { s.section.at = bbox.min[i] + v; }), { id: 'sectionAt' })));
+  }
 
   panel.append(el('h3', { textContent: `孔 (${features.holes.length})` }));
   features.holes.forEach((h, n) => {
@@ -585,7 +757,19 @@ pick($('#project'), (text) => {
   }
 });
 $('#sample').onclick = () => load(null, '範例零件');
-$('#save').onclick = () => download(JSON.stringify({ app: '2dcad', version: 1, fileName, source, state }), `${fileName}.2dcad.json`, 'application/json');
+$('#save').onclick = () => {
+  download(JSON.stringify(projectData()), `${fileName}.2dcad.json`, 'application/json');
+  dirty = false;
+};
+
+const stored = (() => {
+  try { return JSON.parse(localStorage.getItem(AUTO_KEY)); } catch { return null; }
+})();
+if (stored?.source) {
+  $('#restore').hidden = false;
+  $('#restore').textContent = `還原上次工作 (${stored.fileName})`;
+  $('#restore').onclick = () => load(stored.source, stored.fileName, stored.state);
+}
 $('#dxf').onclick = () => download(toDxf(drawn.prims), `${fileName}.dxf`, 'application/dxf');
 $('#stp').onclick = async () => {
   if (busy) return;
@@ -613,7 +797,13 @@ $$('[data-axis]').forEach((b) => {
   b.onclick = () => {
     // 轉向後視圖座標全部改變,手動尺寸與調整一併清除 (可復原)
     selected = null;
-    commit((s) => { s.steps.push([{ type: 'rotate', axis: b.dataset.axis }]); s.manual = []; s.overrides = {}; });
+    commit((s) => {
+      s.steps.push([{ type: 'rotate', axis: b.dataset.axis }]);
+      s.manual = [];
+      s.overrides = {};
+      s.section = null;
+      s.notes = s.notes.filter((n) => !n.tip && n.type !== 'detail');
+    });
   };
 });
 window.addEventListener('keydown', (e) => {

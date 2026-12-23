@@ -14,6 +14,7 @@
     <button id="sample">範例零件</button>
     <label class="btn">開啟專案<input id="project" type="file" accept=".json" hidden></label>
     <button id="save" data-need>存專案</button>
+    <button id="restore" class="primary" hidden></button>
     <span class="sep"></span>
     <button id="undo" title="Ctrl+Z">復原</button>
     <button id="redo" title="Ctrl+Y">重做</button>
@@ -21,6 +22,7 @@
     <button id="dxf" data-need>匯出 DXF</button>
     <button id="pdf" data-need title="在列印視窗選「另存為 PDF」">匯出 PDF</button>
     <button id="stp" data-need>匯出 STEP</button>
+    <span id="saved" class="note"></span>
     <span id="status">載入 CAD 核心中…</span>
   </header>
   <main>
@@ -32,18 +34,25 @@
         <button data-mode="aligned">斜向</button>
         <button data-mode="dia">直徑</button>
         <button data-mode="r">半徑</button>
+        <span class="sep"></span>
+        <span>註解:</span>
         <button data-mode="text">＋文字</button>
+        <button data-mode="leader">引線</button>
+        <button data-mode="rough">粗糙度</button>
+        <button data-mode="gdt">幾何公差</button>
+        <button data-mode="datum">基準</button>
+        <button data-mode="detail">局部放大</button>
         <span class="sep"></span>
         <select id="paper"><option>A4</option><option selected>A3</option><option>A2</option></select>
         <button id="reset" title="還原所有刪除與拖曳過的自動尺寸">還原自動標註</button>
         <button id="zoomOut" title="縮小">－</button>
         <button id="zoomIn" title="放大">＋</button>
         <button id="fit" title="顯示整張圖 (雙擊空白處也可以)">全圖</button>
-        <span id="hint"></span>
       </div>
       <div id="canvas">
         <div id="sheet"><p class="empty">開啟 STEP 檔,或按「範例零件」試用。<br>檔案只在您的瀏覽器裡處理,不會上傳。</p></div>
         <div id="dimPanel"></div>
+        <span id="hint"></span>
       </div>
     </section>
     <aside>
@@ -54,6 +63,9 @@
         <summary>標題欄</summary>
         <label>品名<input data-title="name"></label>
         <label>材料<input data-title="material"></label>
+        <label>通用公差<input data-title="tolerance" list="tolList" placeholder="例如 ISO 2768-m"></label>
+        <label>表面處理<input data-title="finish" placeholder="例如 陽極處理"></label>
+        <datalist id="tolList"><option>ISO 2768-f</option><option>ISO 2768-m</option><option>ISO 2768-c</option></datalist>
         <label>繪圖<input data-title="author"></label>
         <label>日期<input data-title="date" type="date"></label>
       </details>
