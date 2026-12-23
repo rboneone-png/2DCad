@@ -1,0 +1,95 @@
+// 修改、復原、自動暫存、載入
+import { app, blankState } from './state.js';
+import { render, viewer } from './render.js';
+import { status, $ } from './dom.js';
+import { call } from './client.js';
+import { companyDefaults } from './title.js';
+import { gestures } from './interact.js';
+
+/** 所有修改都走這裡:先套用到模型,成功才記入歷程 */
+export async function commit(change) {
+  if (app.busy || !app.snap) return false;
+  const next = structuredClone(app.state);
+  change(next);
+  if (JSON.stringify(next) === JSON.stringify(app.state)) return true;
+  if (!(await apply(next))) return false;
+  app.undo.push(app.state);
+  if (app.undo.length > 100) app.undo.shift();
+  app.redo = [];
+  app.state = next;
+  render();
+  autosave();
+  return true;
+}
+async function apply(next) {
+  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode]);
+  if (geometry(next) === geometry(app.state)) return true;
+  app.busy = true;
+  status('計算中…');
+  try {
+    app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode });
+    viewer.show(app.snap);
+    status('完成');
+    return true;
+  } catch (e) {
+    status(e.message, true);
+    return false;
+  } finally {
+    app.busy = false;
+  }
+}
+export async function history(from, to) {
+  if (app.busy || !from.length) return;
+  const next = from.at(-1);
+  if (!(await apply(next))) return;
+  from.pop();
+  to.push(app.state);
+  app.state = next;
+  app.selected = null;
+  render();
+  autosave();
+}
+// ---- 自動存檔 ----
+export const AUTO_KEY = '2dcad:auto';
+export function projectData() {
+  return { app: '2dcad', version: 1, fileName: app.fileName, source: app.source, state: app.state };
+}
+function autosave(changed = true) {
+  if (changed) app.dirty = true;
+  try {
+    localStorage.setItem(AUTO_KEY, JSON.stringify(projectData()));
+    $('#saved').textContent = '已自動暫存';
+  } catch {
+    $('#saved').textContent = '檔案太大,無法自動暫存,請用「存專案」';
+  }
+}
+window.addEventListener('beforeunload', (e) => {
+  if (app.dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+export async function load(text, name, saved) {
+  if (app.busy) return;
+  app.busy = true;
+  status('讀取中…');
+  try {
+    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode });
+    app.snap = res;
+    app.source = res.source;
+    app.fileName = name;
+    app.state = { ...blankState(), ...saved };
+    if (!saved) Object.assign(app.state.title, companyDefaults(), { name });
+    app.undo = [];
+    app.redo = [];
+    app.selected = null;
+    gestures.fit();
+    viewer.show(app.snap);
+    render();
+    app.dirty = false;
+    autosave(false);
+    $('#restore').hidden = true;
+    status(`已載入 ${name}`);
+  } catch (e) {
+    status(e.message, true);
+  } finally {
+    app.busy = false;
+  }
+}

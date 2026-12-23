@@ -1,0 +1,276 @@
+// 鎖點、標註、拖曳與手勢
+import { app } from './state.js';
+import { findCurve, findSnap, SNAP_NAMES } from '../snap.js';
+import { dataOf, renderSheet } from './sheet-view.js';
+import { $, status, $$ } from './dom.js';
+import { toPaper, valueOf } from '../drawing.js';
+import { svgEl } from '../svg.js';
+import { commit, history } from './session.js';
+import { render } from './render.js';
+import { createGestures } from '../gestures.js';
+
+export let mode = null;
+let picks = [];
+// ---- 鎖點 ----
+let hoverSnap = null;
+/** 指標位置 → 最近的鎖點 (三個正投影視圖) */
+function locate(e) {
+  const p = gestures.toSvg(e.clientX, e.clientY);
+  const paper = [p.x, app.drawn.H - p.y];
+  // 鎖定範圍以螢幕像素計,觸控較寬
+  const tol = gestures.unit() * (e.pointerType === 'mouse' ? 10 : 22);
+  let best = null;
+  for (const name of ['front', 'top', 'right']) {
+    // 第二點必須與第一點在同一視圖
+    if (picks.length && picks[0].view !== name) continue;
+    const v = app.drawn.views[name];
+    const q = [(paper[0] - v.x) / v.scale + v.lo[0], (paper[1] - v.y) / v.scale + v.lo[1]];
+    let hit;
+    if (mode === 'dia' || mode === 'r') {
+      const curve = findCurve(dataOf(name), q, tol / v.scale);
+      hit = curve && { curve, p: curve.c, type: 'center' };
+    } else hit = findSnap(dataOf(name), q, tol / v.scale);
+    if (!hit) continue;
+    const d = hit.curve ? 0 : Math.hypot(hit.p[0] - q[0], hit.p[1] - q[1]) * v.scale;
+    if (!best || d < best.d) best = { ...hit, view: name, d };
+  }
+  return best;
+}
+/** 鎖點標記與預覽線,只更新疊圖層 */
+export function drawOverlay() {
+  const layer = $('#sheet #overlay');
+  if (!layer) return;
+  layer.replaceChildren();
+  if (!mode) return;
+  const u = gestures.unit();
+  const screen = (view, p) => { const [x, y] = toPaper(app.drawn.views[view], p); return [x, app.drawn.H - y]; };
+  const mark = (x, y, type) => {
+    const r = 6 * u;
+    const shapes = {
+      end: () => svgEl('rect', { x: x - r, y: y - r, width: 2 * r, height: 2 * r }),
+      mid: () => svgEl('polygon', { points: `${x},${y - r} ${x + r},${y + r} ${x - r},${y + r}` }),
+      center: () => svgEl('circle', { cx: x, cy: y, r }),
+      quad: () => svgEl('polygon', { points: `${x},${y - r} ${x + r},${y} ${x},${y + r} ${x - r},${y}` }),
+      int: () => svgEl('path', { d: `M ${x - r} ${y - r} L ${x + r} ${y + r} M ${x + r} ${y - r} L ${x - r} ${y + r}` }),
+      on: () => svgEl('circle', { cx: x, cy: y, r: r / 2 }),
+    };
+    const n = shapes[type]();
+    n.setAttribute('class', `snap ${type}`);
+    n.style.strokeWidth = 1.5 * u;
+    layer.append(n);
+  };
+  if (picks.length) mark(...screen(picks[0].view, picks[0].p), 'end');
+  if (!hoverSnap) return;
+  const [x, y] = screen(hoverSnap.view, hoverSnap.p);
+  if (hoverSnap.curve) {
+    const c = svgEl('circle', { cx: x, cy: y, r: hoverSnap.curve.r * app.drawn.views[hoverSnap.view].scale, class: 'pick' });
+    c.style.strokeWidth = 5 * u;
+    layer.append(c);
+  }
+  if (picks.length) {
+    const [x1, y1] = screen(picks[0].view, picks[0].p);
+    const guide = svgEl('line', { x1, y1, x2: x, y2: y, class: 'guide' });
+    guide.style.strokeWidth = u;
+    layer.append(guide);
+  }
+  mark(x, y, hoverSnap.type);
+  const label = svgEl('text', { x: x + 10 * u, y: y - 10 * u, 'font-size': 13 * u, class: 'snapName' });
+  label.textContent = hoverSnap.curve ? (mode === 'dia' ? '直徑' : '半徑') : SNAP_NAMES[hoverSnap.type];
+  layer.append(label);
+}
+function hover(e) {
+  hoverSnap = mode && e ? locate(e) : null;
+  drawOverlay();
+}
+function commitPick(hit) {
+  if (hit.curve) {
+    const c = hit.curve;
+    const angle = c.t === 'arc' ? ((c.a0 + ((c.a1 - c.a0 + 360) % 360) / 2) * Math.PI) / 180 : undefined;
+    addManual({ view: hit.view, kind: mode, c: c.c, r: c.r, angle });
+  } else pickPoint(hit.view, hit.p);
+}
+function pickPoint(view, p) {
+  picks.push({ view, p });
+  if (picks.length < 2) { $('#hint').textContent = '再點第二個點'; drawOverlay(); return; }
+  const [a, b] = picks;
+  const d = { view, kind: mode, p1: a.p, p2: b.p };
+  if (valueOf(d) < 1e-6) { picks = []; status('這兩點在此方向的距離是 0', true); drawOverlay(); return; }
+  addManual(d);
+}
+function addManual(dim) {
+  const id = `m${Date.now().toString(36)}`;
+  setMode(null);
+  app.selected = id;
+  commit((s) => s.manual.push({ id, ...dim }));
+}
+export function setMode(next) {
+  mode = next;
+  picks = [];
+  pendingTip = null;
+  hoverSnap = null;
+  $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  $('#hint').textContent = !mode ? '' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
+  if (app.snap) renderSheet();
+}
+/** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
+function startAction(e) {
+  if (NOTE_MODES[mode]) return noteAction(e);
+  if (mode) {
+    hover(e);
+    return {
+      move: hover,
+      end: (ev) => { const hit = locate(ev); hoverSnap = null; if (hit) commitPick(hit); else drawOverlay(); },
+      cancel: () => { hoverSnap = null; drawOverlay(); },
+    };
+  }
+  const hit = pickAt(e.clientX, e.clientY, e.pointerType === 'mouse' ? 0 : 14);
+  if (!hit) return null;
+  return hit.note ? dragNote(e, hit.note) : dragDim(e, hit.dim);
+}
+/** 找指標下的尺寸或文字;觸控時手指不準,往周圍多找一圈 */
+function pickAt(x, y, slack) {
+  const offsets = [[0, 0]];
+  for (const r of slack ? [slack / 2, slack] : []) for (let a = 0; a < 8; a++) offsets.push([r * Math.cos((a * Math.PI) / 4), r * Math.sin((a * Math.PI) / 4)]);
+  for (const [dx, dy] of offsets) {
+    const n = document.elementFromPoint(x + dx, y + dy);
+    if (n?.dataset?.note) return { note: n.dataset.note };
+    const dim = n?.dataset?.dim || (n?.classList.contains('grab') ? n.previousSibling?.dataset?.dim : null);
+    if (dim) return { dim };
+  }
+  return null;
+}
+// ---- 註解 ----
+// needsTip: 先點指向的位置,再點放置位置
+const NOTE_MODES = {
+  text: { needsTip: false, make: () => ({ text: '文字', h: 4 }) },
+  leader: { needsTip: true, make: () => ({ text: '註解', h: 4 }) },
+  rough: { needsTip: false, snaps: true, make: () => ({ text: '3.2', h: 3 }) },
+  gdt: { needsTip: true, make: () => ({ sym: 'flat', tol: '0.05', datum: '', h: 3.5 }) },
+  datum: { needsTip: true, make: () => ({ text: 'A', h: 3.5 }) },
+  detail: { needsTip: true, snaps: false },
+};
+let pendingTip = null;
+function paperPoint(e) {
+  const p = gestures.toSvg(e.clientX, e.clientY);
+  return [p.x, app.drawn.H - p.y];
+}
+function noteAction(e) {
+  const info = NOTE_MODES[mode];
+  const picking = (info.needsTip && !pendingTip) || info.snaps;
+  if (picking) hover(e);
+  return {
+    move: (ev) => { if (picking) hover(ev); },
+    end: (ev) => {
+      if (mode === 'detail') { const hit = locate(ev); hoverSnap = null; if (hit) addDetail(hit); else drawOverlay(); return; }
+      if (info.needsTip && !pendingTip) {
+        const hit = locate(ev);
+        hoverSnap = null;
+        if (hit) { pendingTip = { view: hit.view, uv: hit.p }; $('#hint').textContent = '再點文字要放的位置'; }
+        drawOverlay();
+        return;
+      }
+      const hit = info.snaps ? locate(ev) : null;
+      const at = hit ? toPaper(app.drawn.views[hit.view], hit.p) : paperPoint(ev);
+      addNote(at);
+    },
+    cancel: () => { hoverSnap = null; drawOverlay(); },
+  };
+}
+async function addDetail(hit) {
+  const id = `t${Date.now().toString(36)}`;
+  const v = app.drawn.views[hit.view];
+  // 預設放在右視圖右邊的空白;不夠寬就放右側中間,之後可拖曳
+  const right = app.drawn.views.right;
+  const edge = right.x + right.w * right.scale;
+  const p = app.drawn.W - 10 - edge >= 70 ? [edge + 36, right.y + 30] : [app.drawn.W - 45, app.drawn.H / 2];
+  const note = { id, type: 'detail', view: hit.view, c: hit.p, r: 10 / v.scale, k: 3, p };
+  setMode(null);
+  app.selected = id;
+  await commit((s) => s.notes.push(note));
+}
+export async function addAux(face) {
+  const id = `t${Date.now().toString(36)}`;
+  // 預設放在右視圖與立體圖之間的空白,之後可拖曳
+  const right = app.drawn.views.right;
+  const p = [Math.min(right.x + right.w * right.scale + 45, app.drawn.W - 50), app.drawn.H / 2];
+  app.selected = id;
+  await commit((s) => s.notes.push({ id, type: 'aux', key: face.key, p }));
+}
+async function addNote(p) {
+  const id = `t${Date.now().toString(36)}`;
+  const note = { id, type: mode, p, ...NOTE_MODES[mode].make(), ...(pendingTip ? { tip: pendingTip } : {}) };
+  setMode(null);
+  app.selected = id;
+  await commit((s) => s.notes.push(note));
+  $('#noteText')?.select();
+}
+function dragNote(e, id) {
+  const ctm = $('#sheet svg').getScreenCTM().inverse();
+  const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm);
+  const start = point(e);
+  const note = app.state.notes.find((n) => n.id === id);
+  let to = null;
+  app.selected = id;
+  return {
+    move(ev) {
+      const p = point(ev);
+      const d = [p.x - start.x, start.y - p.y];
+      if (!to && Math.hypot(...d) < 0.8) return;
+      to = [note.p[0] + d[0], note.p[1] + d[1]];
+      const keep = app.state.notes;
+      app.state.notes = keep.map((n) => (n.id === id ? { ...n, p: to } : n));
+      renderSheet();
+      app.state.notes = keep;
+    },
+    end() {
+      if (to) commit((s) => { s.notes.find((n) => n.id === id).p = to; }).then(render);
+      else render();
+    },
+    cancel() { to = null; render(); },
+  };
+}
+/** 拖曳尺寸;尺寸線靠近同方向的其他尺寸線時自動對齊 */
+function dragDim(e, id) {
+  const ctm = $('#sheet svg').getScreenCTM().inverse();
+  const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm);
+  const start = point(e);
+  const before = app.state.overrides[id]?.drag || [0, 0];
+  const main = app.drawn.prims.find((p) => p.dim === id && (p.main === 'h' || p.main === 'v'));
+  const axis = main?.main === 'h' ? 1 : 0;
+  const others = main ? app.drawn.prims.filter((p) => p.dim !== id && p.main === main.main).map((p) => p.a[axis]) : [];
+  const tol = gestures.unit() * 8;
+  let drag = null;
+  app.selected = id;
+  const preview = () => {
+    const keep = app.state.overrides;
+    app.state.overrides = { ...keep, [id]: { ...keep[id], drag } };
+    renderSheet();
+    app.state.overrides = keep;
+  };
+  return {
+    move(ev) {
+      const p = point(ev);
+      const d = [p.x - start.x, start.y - p.y];
+      if (!drag && Math.hypot(...d) < 0.8) return;
+      drag = [before[0] + d[0], before[1] + d[1]];
+      if (main) {
+        const level = main.a[axis] + d[axis];
+        const near = others.filter((o) => Math.abs(o - level) <= tol).sort((a, b) => Math.abs(a - level) - Math.abs(b - level))[0];
+        if (near !== undefined) drag[axis] += near - level;
+      }
+      preview();
+    },
+    end() {
+      if (drag) commit((s) => { s.overrides[id] = { ...s.overrides[id], drag }; });
+      else render();
+    },
+    cancel() { drag = null; render(); },
+  };
+}
+export const gestures = createGestures($('#sheet'), {
+  start: startAction,
+  hover,
+  undo: () => history(app.undo, app.redo),
+  redo: () => history(app.redo, app.undo),
+  blankTap: () => { if (app.selected) { app.selected = null; render(); } },
+});

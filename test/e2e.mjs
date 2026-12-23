@@ -13,9 +13,16 @@ page.on('dialog', (d) => d.accept());
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 const texts = () => page.$$eval('#sheet svg text.DIM', (n) => n.map((x) => x.textContent));
+// 按鈕收在分頁與選單裡,操作前先切過去
+const reveal = async (sel) => {
+  const where = await page.$eval(sel, (n) => ({ tab: n.closest('[data-panel]')?.dataset.panel, menu: n.closest('[popover]')?.id }));
+  if (where.tab) await page.click(`[data-tab="${where.tab}"]`);
+  if (where.menu && !(await page.isVisible(sel))) await page.click(`[popovertarget="${where.menu}"]`);
+};
+const press = async (sel) => { await reveal(sel); await page.click(sel); };
 const done = () => page.waitForFunction(() => !/計算中|讀取中/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
 const set = async (sel, v) => { await page.fill(sel, v); await page.press(sel, 'Enter'); await page.waitForTimeout(200); await done(); };
-const save = async (button) => { const [d] = await Promise.all([page.waitForEvent('download'), page.click(button)]); return readFile(await d.path(), 'utf8'); };
+const save = async (button) => { await reveal(button); const [d] = await Promise.all([page.waitForEvent('download'), page.click(button)]); return readFile(await d.path(), 'utf8'); };
 
 await page.goto(url);
 await page.click('#sample');
@@ -51,7 +58,7 @@ assert.ok(moved > 10 && moved < 60, `拖曳距離 ${moved}`);
 const count = (await texts()).length;
 // 自動鎖點:點在角落附近即可吸附到端點
 await page.click('#sheet text.DIM:text-is("60")'); // 選取任一尺寸不影響新增
-await page.click('[data-mode="h"]');
+await press('[data-mode="h"]');
 // 取前視圖最下方水平線的兩端 (圖紙座標 → 螢幕座標)
 const ends = await page.evaluate(() => {
   const svg = document.querySelector('#sheet svg');
@@ -81,7 +88,7 @@ const zoomed = await viewBox();
 assert.ok(+zoomed.split(' ')[2] < +full.split(' ')[2], '滾輪縮放');
 await page.mouse.down(); await page.mouse.move(empty[0] + 80, empty[1] + 60, { steps: 4 }); await page.mouse.up();
 assert.notEqual(await viewBox(), zoomed, '拖曳平移');
-await page.click('#fit');
+await press('#fit');
 assert.equal(await viewBox(), full, '全圖');
 
 // 觸控:雙指縮放、兩指點復原、三指點重做
@@ -93,7 +100,7 @@ await touch('touchStart', pair(40));
 for (const d of [60, 90, 130]) await touch('touchMove', pair(d));
 await touch('touchEnd', []);
 assert.ok(+(await viewBox()).split(' ')[2] < +full.split(' ')[2], '雙指放大');
-await page.click('#fit');
+await press('#fit');
 const before2 = (await texts()).length;
 await touch('touchStart', pair(40)); await touch('touchEnd', []);
 await page.waitForTimeout(300);
@@ -113,7 +120,7 @@ assert.ok(await page.isVisible('#canvas #dimPanel #dimValue'), '點尺寸跳出�
 await page.click('#closePanel');
 await page.waitForTimeout(200);
 assert.equal(await page.locator('#closePanel').count(), 0, '關閉修改框');
-await page.click('[data-mode="text"]');
+await press('[data-mode="text"]');
 const area = await page.locator('#sheet').boundingBox();
 await page.mouse.click(area.x + area.width * 0.45, area.y + area.height * 0.62);
 await page.fill('#noteText', '去毛邊\nSUS304');
@@ -144,14 +151,14 @@ const corner = () => page.evaluate(() => {
   return [q.x, q.y];
 });
 for (const [mode, spot] of [['leader', [0.6, 0.55]], ['gdt', [0.62, 0.62]], ['datum', [0.45, 0.56]]]) {
-  await page.click(`[data-mode="${mode}"]`);
+  await press(`[data-mode="${mode}"]`);
   const [x, y] = await corner();
   await page.mouse.click(x, y); await page.waitForTimeout(150);
   await tapSheet(...spot);
   assert.ok(await page.isVisible('#dimPanel'), mode);
   await page.click('#closePanel'); await page.waitForTimeout(150);
 }
-await page.click('[data-mode="rough"]');
+await press('[data-mode="rough"]');
 await tapSheet(0.3, 0.58);
 await page.fill('#noteText', '1.6'); await page.click('#closePanel'); await page.waitForTimeout(200);
 assert.ok((await page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent))).includes('Ra 1.6'), '粗糙度');
@@ -196,7 +203,7 @@ assert.ok((await texts()).includes('4×R10'), `改圓角 ${await texts()} ${awai
 await page.selectOption('#section', 'y'); await page.waitForTimeout(200); await done();
 assert.ok(await page.locator('#sheet line.HATCH').count() > 3, '剖面線');
 assert.ok((await page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent))).includes('剖面 A-A'));
-await page.click('[data-mode="detail"]');
+await press('[data-mode="detail"]');
 const c = await corner();
 await page.mouse.click(c[0], c[1]); await page.waitForTimeout(300);
 await page.selectOption('#detailK', '4'); await page.waitForTimeout(200);
@@ -221,9 +228,9 @@ console.log('step: table');
 await page.click('#sample');
 await page.waitForFunction(() => /已載入 範例零件/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
 const all = () => page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent));
-await page.selectOption('#angle', 'first'); await page.waitForTimeout(200);
+await reveal('#angle'); await page.selectOption('#angle', 'first'); await page.waitForTimeout(200);
 assert.ok((await all()).includes('第一角法'), '第一角法');
-await page.check('#holeTable'); await page.waitForTimeout(200);
+await reveal('#holeTable'); await page.check('#holeTable'); await page.waitForTimeout(200);
 assert.ok((await all()).includes('A1') && (await all()).includes('編號'), '孔表');
 await page.selectOption('#section', 'y'); await page.waitForTimeout(200); await done();
 await page.click('summary:text("階梯剖面")');
@@ -249,6 +256,7 @@ await page.selectOption('#section', ''); await page.waitForTimeout(300); await d
 await page.click('#sheet text.DIM:text-is("⌀20")');
 await page.selectOption('#fitClass', 'h6'); await page.waitForTimeout(200);
 assert.ok((await all()).includes('⌀20 h6 (0/-0.013)'), '配合公差');
+await reveal('#pdf');
 const [pdfFile] = await Promise.all([page.waitForEvent('download'), page.click('#pdf')]);
 const pdf = await readFile(await pdfFile.path());
 assert.ok(pdf.subarray(0, 8).toString() === '%PDF-1.4' && pdf.length > 5000, 'PDF');
@@ -290,6 +298,14 @@ const size = await phone.locator('#sheet').boundingBox();
 const screen = phone.viewportSize();
 assert.ok(size.height > screen.height * 0.5, `手機圖面高度 ${size.height}/${screen.height}`);
 await phone.screenshot({ path: `${out}/phone.png` });
+// 手機上選單要完整顯示在畫面內,分頁切換正常
+await phone.tap('[popovertarget="menuExport"]');
+const menu = await phone.locator('#menuExport').boundingBox();
+assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= screen.width && menu.height > 100, `手機選單 ${JSON.stringify(menu)}`);
+await phone.screenshot({ path: `${out}/phone-menu.png` });
+await phone.tap('[popovertarget="menuExport"]');
+await phone.tap('[data-tab="note"]');
+assert.ok(await phone.isVisible('[data-mode="detail"]') && !(await phone.isVisible('[data-mode="h"]')), '手機分頁');
 await phone.close();
 
 assert.deepEqual(errors.filter((e) => !/WebGL|GPU/.test(e) && !/STEP|step/i.test(e)), []);

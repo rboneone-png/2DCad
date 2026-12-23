@@ -1,0 +1,137 @@
+// 右側的模型面板
+import { app } from './state.js';
+import { $, el } from './dom.js';
+import { commit } from './session.js';
+import { exportParts } from './export.js';
+import { AXES, fmt } from '../drawing.js';
+import { numberInput, addStep, holeOp, moveOps } from './dim-panel.js';
+import { addAux } from './interact.js';
+import { viewer } from './render.js';
+
+export function renderModelPanel() {
+  const { bbox, features, warnings } = app.snap;
+  const panel = $('#modelPanel');
+  panel.replaceChildren();
+  for (const w of new Set(warnings)) panel.append(el('p', { className: 'warn', textContent: w }));
+
+  if (app.drawn.rows.length) {
+    panel.append(el('h3', { textContent: `零件表 (${features.parts.length} 件)` }), el('p', { className: 'note', textContent: '組合件只能檢視與標註,不能修改模型。' }));
+    for (const row of app.drawn.rows) {
+      const field = (key, placeholder) => {
+        const input = el('input', { value: app.state.bom[row.key]?.[key] || '', placeholder, id: `bom${row.no}-${key}` });
+        input.addEventListener('change', () => commit((s) => { s.bom[row.key] = { ...s.bom[row.key], [key]: input.value }; }));
+        return input;
+      };
+      panel.append(el('label', {}, `${row.no}. ×${row.qty}`, field('name', row.name), field('material', '材料')));
+    }
+    const amount = el('select', { id: 'explode' }, ...[[0, '不爆炸'], [0.5, '小'], [1, '中'], [2, '大']].map(([value, textContent]) => el('option', { value, textContent, selected: value === app.state.explode })));
+    amount.addEventListener('change', () => commit((s) => { s.explode = Number(amount.value); }));
+    panel.append(el('label', {}, '立體爆炸圖', amount),
+      el('button', { textContent: '各零件出圖 (ZIP)', id: 'parts', title: '每種零件的 DXF、SVG、PDF', onclick: exportParts }));
+    return;
+  }
+
+  panel.append(el('h3', { textContent: '外形尺寸' }));
+  AXES.forEach((axis, i) => {
+    const size = bbox.max[i] - bbox.min[i];
+    panel.append(el('label', {}, ['長 X', '寬 Y', '高 Z'][i], numberInput(size, (v) => addStep([{ type: 'stretch', axis, from: bbox.min[i], to: bbox.max[i], delta: v - size }]), { id: `size-${axis}` })));
+  });
+
+  const corners = [['fillet', '圓角 R', features.fillets.filter((f) => f.editable), 'radius', 'newRadius'], ['chamfer', '倒角 C', features.chamfers, 'size', 'newSize']];
+  for (const [type, name, list, key, newKey] of corners) {
+    const groups = new Map();
+    for (const f of list) {
+      const id = `${f.axis} 向 ${fmt(f[key])}`;
+      groups.set(id, [...(groups.get(id) || []), f]);
+    }
+    for (const [id, g] of groups) {
+      panel.append(el('label', {}, `${name} (${g.length} 處, ${id.split(' ')[0].toUpperCase()} 向)`,
+        numberInput(g[0][key], (v) => v >= 0 && addStep(g.map((f) => ({ type, point: f.point, [key]: f[key], [newKey]: v }))), { id: `${type}-${g[0].axis}`, min: 0 })));
+    }
+  }
+
+  // 剖視圖
+  const section = el('select', { id: 'section' }, ...[['', '不剖切'], ['y', '前視圖剖面'], ['x', '右視圖剖面'], ['z', '上視圖剖面']].map(([value, textContent]) => el('option', { value, textContent, selected: value === (app.state.section?.axis || '') })));
+  section.addEventListener('change', () => {
+    const axis = section.value;
+    if (!axis) { commit((s) => { s.section = null; }); return; }
+    const i = AXES.indexOf(axis);
+    // 預設通過第一個軸向與剖面平行的孔,否則取中間
+    const center = (bbox.min[i] + bbox.max[i]) / 2;
+    const hole = features.holes.filter((h) => h.axis !== axis).sort((a, b) => Math.abs(a.start[i] - center) - Math.abs(b.start[i] - center))[0];
+    const at = hole ? hole.start[i] : center;
+    commit((s) => { s.section = { axis, at }; });
+  });
+  panel.append(el('h3', { textContent: '剖視圖' }), section);
+  if (app.state.section && app.state.section.axis !== 'z') renderStepChooser(panel);
+  if (app.state.section && !app.state.section.parts) {
+    const i = AXES.indexOf(app.state.section.axis);
+    panel.append(el('label', {}, '剖切位置', numberInput(app.state.section.at - bbox.min[i], (v) => commit((s) => { s.section.at = bbox.min[i] + v; }), { id: 'sectionAt' })));
+  }
+
+  if (features.inclined.length) {
+    panel.append(el('h3', { textContent: `斜面輔助視圖 (${features.inclined.length})` }));
+    features.inclined.forEach((face, i) => {
+      const button = el('button', { textContent: `斜面 ${i + 1}:${fmt(face.w)}×${fmt(face.h)},${fmt(face.tilt)}°`, className: 'aux', disabled: app.state.notes.some((n) => n.type === 'aux' && n.key === face.key) });
+      button.onclick = () => addAux(face);
+      panel.append(button);
+    });
+  }
+
+  panel.append(el('h3', { textContent: `孔 (${features.holes.length})` }));
+  features.holes.forEach((h, n) => {
+    const box = el('div', { className: 'hole' });
+    box.addEventListener('pointerenter', () => viewer.highlight(h));
+    box.addEventListener('pointerleave', () => viewer.highlight(null));
+    box.append(el('b', { textContent: `孔 ${n + 1} · ${h.axis ? `${h.axis.toUpperCase()} 向` : '斜向'} · ${h.through ? '通孔' : '盲孔/沉頭'}` }));
+    if (!h.editable) box.append(el('p', { className: 'note', textContent: '此孔端面不是平面、與其他孔相交或為斜向,無法修改。' }));
+    else {
+      const grid = el('div', { className: 'grid' });
+      grid.append('直徑', numberInput(h.radius * 2, (v) => v > 0 && addStep([holeOp(h, { newRadius: v / 2 })]), { id: `hole${n}-d` }));
+      if (h.through) grid.append('深度', el('input', { value: fmt(h.depth), disabled: true }));
+      else grid.append('深度', numberInput(h.depth, (v) => v > 0 && addStep([holeOp(h, { newDepth: v })])));
+      AXES.forEach((axis, i) => {
+        if (axis === h.axis) return;
+        const at = h.start[i] - bbox.min[i];
+        grid.append(`位置 ${axis.toUpperCase()}`, numberInput(at, (v) => addStep(moveOps([h.id], axis, v - at)), { id: `hole${n}-${axis}` }));
+      });
+      box.append(grid);
+    }
+    panel.append(box);
+  });
+}
+/** 階梯剖面:勾選要通過的孔,剖切線依序經過它們 */
+function renderStepChooser(panel) {
+  const { axis } = app.state.section;
+  const ai = AXES.indexOf(axis);
+  const ui = axis === 'y' ? 0 : 1;
+  const { bbox, features } = app.snap;
+  const holes = features.holes.filter((h) => h.axis && h.axis !== axis);
+  if (holes.length < 2) return;
+  const chosen = new Set(app.state.section.through || []);
+  const box = el('details', { open: chosen.size > 0 }, el('summary', { textContent: '階梯剖面 (勾選要通過的孔)' }));
+  holes.forEach((h) => {
+    const check = el('input', { type: 'checkbox', checked: chosen.has(h.id), className: 'stepHole' });
+    check.addEventListener('change', () => {
+      if (check.checked) chosen.add(h.id); else chosen.delete(h.id);
+      const picked = features.holes.filter((x) => chosen.has(x.id)).sort((a, b) => a.start[ui] - b.start[ui]);
+      // 橫向位置相同的孔只取第一個
+      const list = picked.filter((x, i) => !i || x.start[ui] - picked[i - 1].start[ui] > 1e-3);
+      commit((s) => {
+        s.section.through = [...chosen];
+        if (list.length < 2) {
+          delete s.section.parts;
+          if (list.length) s.section.at = list[0].start[ai];
+          return;
+        }
+        s.section.parts = list.map((x, i) => ({
+          at: x.start[ai],
+          to: i < list.length - 1 ? (x.start[ui] + x.radius + list[i + 1].start[ui] - list[i + 1].radius) / 2 : bbox.max[ui],
+        }));
+      });
+    });
+    const n = features.holes.indexOf(h) + 1;
+    box.append(el('label', { className: 'check' }, check, `孔 ${n}:X ${fmt(h.start[0] - bbox.min[0])},Y ${fmt(h.start[1] - bbox.min[1])},⌀${fmt(h.radius * 2)}`));
+  });
+  panel.append(box);
+}
