@@ -1,5 +1,5 @@
 // 輸出 AutoCAD R12 ASCII DXF
-const LAYERS = { CENTER: [1, 'CENTER'], OUTLINE: [7, 'CONTINUOUS'], HIDDEN: [8, 'HIDDEN'], DIM: [3, 'CONTINUOUS'], FRAME: [7, 'CONTINUOUS'], TEXT: [2, 'CONTINUOUS'] };
+const LAYERS = { HATCH: [8, 'CONTINUOUS'], CENTER: [1, 'CENTER'], OUTLINE: [7, 'CONTINUOUS'], HIDDEN: [8, 'HIDDEN'], DIM: [3, 'CONTINUOUS'], FRAME: [7, 'CONTINUOUS'], TEXT: [2, 'CONTINUOUS'] };
 
 // R12 沒有 Unicode 編碼,非 ASCII 字元用 \U+XXXX 表示
 const encode = (s) => [...s.replaceAll('⌀', '%%c').replaceAll('±', '%%p').replaceAll('°', '%%d').replaceAll('×', 'x')]

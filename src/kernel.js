@@ -104,7 +104,7 @@ export function features(shape) {
       const la = bb[1][a] - bb[0][a];
       const lb = bb[1][b] - bb[0][b];
       const lz = bb[1][zero] - bb[0][zero];
-      if (Math.abs(la - lb) < 1e-3 && la < lz) chamfers.push({ axis: AXES[zero], size: r4(la), point: p.map(r4) });
+      if (Math.abs(la - lb) < 1e-3 && la < lz) chamfers.push({ axis: AXES[zero], size: r4(la), point: p.map(r4), min: bb[0].map(r4), max: bb[1].map(r4), normal: n.map(r4) });
     }
   }
 
@@ -131,7 +131,9 @@ export function features(shape) {
       depth: r4(g.t1 - g.t0),
     };
     if (g.span < Math.PI * 2 - 1e-3) {
-      fillets.push({ ...f, point: g.mid.map(r4) });
+      // 只有四分之一圓、軸向平行座標軸的圓角可以修改
+      const editable = ai >= 0 && Math.abs(g.span - Math.PI / 2) < 1e-3 && g.flat;
+      fillets.push({ ...f, internal: g.internal, editable, point: g.mid.map(r4) });
     } else if (g.internal) {
       // 在孔壁內側(而非軸心)往外探,沉頭孔的底面才不會被當成通孔
       const k = [0, 1, 2].reduce((m, i) => (Math.abs(g.dir[i]) < Math.abs(g.dir[m]) ? i : m), 0);
@@ -150,7 +152,11 @@ export function features(shape) {
     || a.start[1] - b.start[1] || a.start[2] - b.start[2] || a.radius - b.radius;
   holes.sort(order);
   const sorted = Object.fromEntries(AXES.map((a) => [a, [...levels[a]].sort((m, n) => m - n)]));
-  return { holes, bosses, fillets, chamfers, levels: sorted };
+  const parts = shape.solids.map((s) => {
+    const [min, max] = s.boundingBox.bounds;
+    return { min: min.map(r4), max: max.map(r4), volume: r4(measureVolume(s)), faces: s.faces.length };
+  });
+  return { holes, bosses, fillets, chamfers, levels: sorted, parts };
 }
 
 // 用極小方塊求交,判斷點是否在實體內
@@ -274,7 +280,59 @@ export function rotate(shape, op) {
   return { shape: shape.clone().rotate(90, [0, 0, 0], dir), warning: null };
 }
 
+// 把一個直角區域補回或挖掉,再套上新的圓角/倒角
+function reshapeCorner(shape, { k, lo, hi, corner, add: fill, expected, size, kind, what }) {
+  const box = makeBox(lo, hi);
+  const sharp = (fill ? shape.fuse(box) : shape.cut(box)).simplify();
+  const change = Math.abs(measureVolume(sharp) - measureVolume(shape));
+  if (Math.abs(change - expected) > expected * 0.02 + 1e-3) throw new Error(`${what}周圍形狀較複雜,無法修改`);
+  check(sharp, shape, `修改${what}`);
+  if (!(size > 0)) return { shape: sharp, warning: null };
+  const mid = [...corner];
+  mid[k] = (lo[k] + hi[k]) / 2;
+  let result;
+  try {
+    result = sharp[kind](size, (e) => e.containsPoint(mid));
+  } catch {
+    throw new Error(`${what}尺寸太大或無法建立`);
+  }
+  return { shape: check(result, shape, `修改${what}`), warning: null };
+}
+
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
+
+/** op = { type:'fillet', point, radius, newRadius }  (newRadius 0 = 改回直角) */
+export function editFillet(shape, op) {
+  const f = features(shape).fillets.find((x) => Math.abs(x.radius - op.radius) < 1e-3 && near(x.point, op.point));
+  if (!f || !f.editable) throw new Error('這個圓角無法修改');
+  const k = AXES.indexOf(f.axis);
+  const corner = [...f.start];
+  const lo = [...f.start];
+  const hi = [...f.end];
+  for (const i of [0, 1, 2]) {
+    if (i === k) continue;
+    corner[i] = r4(f.start[i] + f.radius * Math.sign(f.point[i] - f.start[i]));
+    lo[i] = Math.min(f.start[i], corner[i]);
+    hi[i] = Math.max(f.start[i], corner[i]);
+  }
+  const expected = (1 - Math.PI / 4) * f.radius ** 2 * f.depth;
+  return reshapeCorner(shape, { k, lo, hi, corner, add: !f.internal, expected, size: op.newRadius, kind: 'fillet', what: '圓角' });
+}
+
+/** op = { type:'chamfer', point, size, newSize }  (newSize 0 = 改回直角);僅外角 */
+export function editChamfer(shape, op) {
+  const c = features(shape).chamfers.find((x) => Math.abs(x.size - op.size) < 1e-3 && near(x.point, op.point));
+  if (!c) throw new Error('找不到要修改的倒角');
+  const k = AXES.indexOf(c.axis);
+  const corner = [0, 1, 2].map((i) => (i === k ? c.min[i] : c.normal[i] > 0 ? c.max[i] : c.min[i]));
+  const expected = (c.size ** 2 / 2) * (c.max[k] - c.min[k]);
+  return reshapeCorner(shape, { k, lo: c.min, hi: c.max, corner, add: true, expected, size: op.newSize, kind: 'chamfer', what: '倒角' });
+}
+
 export function applyOp(shape, op) {
+  if (op.type !== 'rotate' && solidCount(shape) > 1) throw new Error('組合件只能檢視與標註,不能修改模型');
+  if (op.type === 'fillet') return editFillet(shape, op);
+  if (op.type === 'chamfer') return editChamfer(shape, op);
   if (op.type === 'hole') return editHole(shape, op);
   if (op.type === 'stretch') return stretch(shape, op);
   if (op.type === 'rotate') return rotate(shape, op);
@@ -360,4 +418,29 @@ export function project(shape, name) {
   const clean = (edges) => edges.map(edge2d).filter((g) => length2d(g) > 1e-3);
   const vis = clean(visible);
   return { visible: vis, hidden: trimHidden(vis, clean(hidden)) };
+}
+
+/** 剖視圖:切掉靠近觀察者的一半。section = { axis:'y'(前視) | 'x'(右視), at } */
+export function sectionView(shape, { axis, at }) {
+  const ai = AXES.indexOf(axis);
+  const box = bbox(shape);
+  if (!(at > box.min[ai] + 1e-3 && at < box.max[ai] - 1e-3)) throw new Error('剖切位置必須在零件範圍內');
+  // 前視的觀察者在 -Y,右視的觀察者在 +X
+  const remove = axis === 'y' ? slab(box, ai, box.min[ai] - 1, at) : slab(box, ai, at, box.max[ai] + 1);
+  const half = shape.cut(remove);
+  const name = axis === 'y' ? 'front' : 'right';
+  const view = project(half, name);
+  const [i, j] = axis === 'y' ? [0, 2] : [1, 2];
+  const cut = half.faces
+    .filter((f) => {
+      const bb = f.boundingBox.bounds;
+      return f.geomType === 'PLANE' && Math.abs(bb[0][ai] - at) < 1e-3 && Math.abs(bb[1][ai] - at) < 1e-3;
+    })
+    // 每個剖面的邊界線段 (含內孔),供畫剖面線
+    .map((f) => f.edges.flatMap((e) => {
+      const n = e.geomType === 'LINE' ? 1 : 32;
+      const pts = Array.from({ length: n + 1 }, (_, k) => { const p = arr(e.pointAt(k / n)); return [r4(p[i]), r4(p[j])]; });
+      return pts.slice(1).map((p, k) => [pts[k], p]);
+    }));
+  return { visible: view.visible, hidden: [], cut };
 }

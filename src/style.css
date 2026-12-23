@@ -50,6 +50,7 @@ aside label > input { flex: 1; min-width: 0; }
 svg .paper { fill: #fff; }
 svg .OUTLINE, svg .FRAME { stroke: #111; stroke-width: .35; fill: none; stroke-linecap: round; }
 svg .CENTER { stroke: #b0362b; stroke-width: .15; stroke-dasharray: 6 1 1 1; fill: none; }
+svg .HATCH { stroke: #555; stroke-width: .12; fill: none; }
 svg .HIDDEN { stroke: #777; stroke-width: .2; stroke-dasharray: 2 1; fill: none; }
 svg .DIM { stroke: #0b6b50; stroke-width: .18; fill: none; }
 svg polygon.DIM { fill: #0b6b50; stroke: none; }
@@ -72,7 +73,7 @@ svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: non
   header, #tools, aside, #dimPanel, #hint { display: none !important; }
   body, main, #board, #canvas, #sheet { display: block; height: auto; min-height: 0; background: #fff; padding: 0; margin: 0; }
   #sheet svg { display: block; width: 100%; height: auto; max-height: 100vh; }
-  svg .DIM, svg .CENTER { stroke: #111; }
+  svg .DIM, svg .CENTER, svg .HATCH { stroke: #111; }
   svg polygon.DIM { fill: #111; stroke: none; }
   svg text.DIM { stroke: none; }
   svg .selected { stroke: #0b6b50; }

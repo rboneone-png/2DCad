@@ -188,6 +188,27 @@ assert.ok((await texts()).includes('120'), '開啟 STEP');
 await page.setInputFiles('#file', { name: 'bad.step', mimeType: 'application/step', buffer: Buffer.from('not a step') });
 await page.waitForSelector('#status.error');
 
+// 改圓角、剖視、局部放大、組合件
+await page.click('#sample'); await done();
+await page.waitForFunction(() => /已載入 範例零件/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
+await set('#fillet-z', '10');
+assert.ok((await texts()).includes('4×R10'), `改圓角 ${await texts()} ${await page.textContent('#status')}`);
+await page.selectOption('#section', 'y'); await page.waitForTimeout(200); await done();
+assert.ok(await page.locator('#sheet line.HATCH').count() > 3, '剖面線');
+assert.ok((await page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent))).includes('剖面 A-A'));
+await page.click('[data-mode="detail"]');
+const c = await corner();
+await page.mouse.click(c[0], c[1]); await page.waitForTimeout(300);
+await page.selectOption('#detailK', '4'); await page.waitForTimeout(200);
+assert.ok((await page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent))).some((t) => t.startsWith('詳圖 B')), '局部放大');
+await page.click('#closePanel'); await page.waitForTimeout(150);
+await page.screenshot({ path: `${out}/section.png` });
+await page.setInputFiles('#file', 'test/fixtures/assembly.step');
+await page.waitForFunction(() => /已載入 assembly/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
+await set('#bom1-name', '底板');
+assert.ok((await page.$$eval('#sheet svg text', (n) => n.map((x) => x.textContent))).includes('底板'), '零件表');
+await page.screenshot({ path: `${out}/assembly.png` });
+
 assert.deepEqual(errors.filter((e) => !/WebGL|GPU/.test(e) && !/STEP|step/i.test(e)), []);
 await browser.close();
 console.log('e2e 通過');

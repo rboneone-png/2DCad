@@ -8,20 +8,20 @@ import { samplePart } from './sample.js';
 const ready = opencascade({ locateFile: () => wasmUrl }).then(setOC);
 let model;
 
-const snapshot = (steps) => {
-  const snap = model.snapshot(steps);
+const snapshot = (steps, section) => {
+  const snap = model.snapshot(steps, section);
   const { shape } = model.current;
   return { ...snap, mesh: shape.mesh({ tolerance: 0.1, angularTolerance: 15 }), edges: shape.meshEdges({ tolerance: 0.1 }) };
 };
 
 const commands = {
-  async load({ text, steps }) {
+  async load({ text, steps, section }) {
     const shape = text ? await loadStep(new Blob([text])) : samplePart();
     const source = text || await shape.blobSTEP().text();
     model = new Model(shape);
-    return { ...snapshot(steps || []), source };
+    return { ...snapshot(steps || [], section), source };
   },
-  build: ({ steps }) => snapshot(steps),
+  build: ({ steps, section }) => snapshot(steps, section),
   step: async () => ({ text: await model.current.shape.blobSTEP().text() }),
 };
 

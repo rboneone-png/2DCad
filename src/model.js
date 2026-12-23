@@ -1,5 +1,5 @@
 // 操作歷程:重播修改步驟,並讓孔在修改前後保有同一個編號
-import { applyOp, features, bbox, project, VIEWS } from './kernel.js';
+import { applyOp, features, bbox, project, sectionView, VIEWS } from './kernel.js';
 
 const AXES = ['x', 'y', 'z'];
 
@@ -65,9 +65,10 @@ export class Model {
     return cur;
   }
 
-  snapshot(steps) {
+  snapshot(steps, section = null) {
     const { shape, features: f, warnings } = this.build(steps);
     const views = Object.fromEntries(Object.keys(VIEWS).map((v) => [v, project(shape, v)]));
-    return { views, features: f, bbox: bbox(shape), warnings };
+    if (section) views[section.axis === 'y' ? 'front' : 'right'] = sectionView(shape, section);
+    return { views, features: f, bbox: bbox(shape), warnings, section };
   }
 }
