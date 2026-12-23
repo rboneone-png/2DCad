@@ -65,6 +65,8 @@ export function features(shape) {
   const cyls = new Map();
   const chamfers = [];
   const levels = { x: new Set(), y: new Set(), z: new Set() };
+  const outlines = new Map();
+  const slanted = [];
   for (const face of shape.faces) {
     if (face.geomType === 'CYLINDRE') {
       const c = cylinderData(face);
@@ -96,7 +98,10 @@ export function features(shape) {
       const p = arr(face.center);
       const n = arr(face.normalAt(p));
       const flatAxis = axisIndex(n);
-      if (flatAxis >= 0) levels[AXES[flatAxis]].add(r4(p[flatAxis]));
+      if (flatAxis >= 0) {
+        levels[AXES[flatAxis]].add(r4(p[flatAxis]));
+        addOutlines(outlines, face, flatAxis);
+      } else slanted.push({ face, n, p });
       const zero = n.findIndex((v) => Math.abs(v) < 1e-6);
       if (zero < 0) continue;
       const [a, b] = [0, 1, 2].filter((i) => i !== zero);
@@ -156,7 +161,61 @@ export function features(shape) {
     const [min, max] = s.boundingBox.bounds;
     return { min: min.map(r4), max: max.map(r4), volume: r4(measureVolume(s)), faces: s.faces.length };
   });
-  return { holes, bosses, fillets, chamfers, levels: sorted, parts };
+  // 倒角已另外標註,其餘斜面提供輔助視圖
+  const isChamfer = (p) => chamfers.some((c) => c.point.every((v, i) => Math.abs(v - p[i]) < 1e-3));
+  const inclined = slanted.filter((f) => !isChamfer(f.p)).map(auxFace).filter(Boolean);
+  return { holes, bosses, fillets, chamfers, levels: sorted, parts, outlines: [...outlines.values()], inclined };
+}
+
+/** 平面上非圓形的內框線 = 口袋、長槽、方孔或方形凸台 */
+function addOutlines(map, face, axis) {
+  for (const wire of face.innerWires()) {
+    const types = wire.edges.map((e) => e.geomType);
+    const lines = types.filter((t) => t === 'LINE').length;
+    if (!lines) continue;
+    const [min, max] = wire.boundingBox.bounds.map((v) => v.map(r4));
+    const [a, b] = [0, 1, 2].filter((i) => i !== axis);
+    const size = [max[a] - min[a], max[b] - min[b]];
+    if (Math.min(...size) < 0.05) continue;
+    const slot = lines === 2 && types.includes('CIRCLE') && Math.abs(size[0] - size[1]) > 1e-3;
+    // 同一輪廓在兩端各出現一次 (貫穿),只留一個
+    map.set([axis, min[a], min[b], max[a], max[b]].join(), { axis: AXES[axis], min, max, slot });
+  }
+}
+
+/** 斜面的實形:把邊線投影到面自身的座標系 */
+function auxFace({ face, n, p }) {
+  const unit = (v) => { const k = Math.hypot(...v); return v.map((x) => x / k); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const zero = n.findIndex((v) => Math.abs(v) < 1e-6);
+  const u = zero >= 0 ? [0, 1, 2].map((i) => (i === zero ? 1 : 0)) : unit(cross([0, 0, 1], n));
+  const v = unit(cross(n, u));
+  const to = (q) => [dot(q, u), dot(q, v)];
+  const paths = [];
+  const circles = [];
+  for (const e of face.edges) {
+    const count = e.geomType === 'LINE' ? 1 : 32;
+    const pts = Array.from({ length: count + 1 }, (_, k) => to(arr(e.pointAt(k / count))));
+    if (e.geomType === 'CIRCLE' && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1e-3) {
+      const c = [0, 1].map((i) => pts.slice(1).reduce((s, q) => s + q[i], 0) / count);
+      circles.push({ c, r: Math.hypot(pts[0][0] - c[0], pts[0][1] - c[1]) });
+    } else paths.push(pts);
+  }
+  const all = [...paths.flat(), ...circles.flatMap(({ c, r }) => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]])];
+  if (!all.length) return null;
+  const lo = [0, 1].map((i) => Math.min(...all.map((q) => q[i])));
+  const hi = [0, 1].map((i) => Math.max(...all.map((q) => q[i])));
+  const move = (q) => [r4(q[0] - lo[0]), r4(q[1] - lo[1])];
+  return {
+    key: [...n, ...p].map((x) => Math.round(x * 100) / 100 || 0).join(),
+    normal: n.map(r4),
+    center: p.map(r4),
+    tilt: r4((Math.acos(Math.min(1, Math.max(...n.map(Math.abs)))) * 180) / Math.PI),
+    w: r4(hi[0] - lo[0]),
+    h: r4(hi[1] - lo[1]),
+    paths: paths.map((pts) => pts.map(move)),
+    circles: circles.map(({ c, r }) => ({ c: move(c), r: r4(r) })),
+  };
 }
 
 // 用極小方塊求交,判斷點是否在實體內
@@ -427,7 +486,7 @@ export function project(shape, name) {
 export function sectionView(shape, section) {
   const { axis } = section;
   const ai = AXES.indexOf(axis);
-  const ui = axis === 'y' ? 0 : 1;
+  const ui = axis === 'x' ? 1 : 0;
   const box = bbox(shape);
   const parts = section.parts || [{ to: box.max[ui], at: section.at }];
   let from = box.min[ui] - 1;
@@ -443,13 +502,13 @@ export function sectionView(shape, section) {
     const hi = box.max.map((v) => v + 1);
     lo[ui] = s.from;
     hi[ui] = s.to;
-    // 前視的觀察者在 -Y,右視的觀察者在 +X
+    // 前視的觀察者在 -Y,右視在 +X,上視在 +Z
     if (axis === 'y') hi[ai] = s.at;
     else lo[ai] = s.at;
     half = half.cut(makeBox(lo, hi));
   }
-  const view = project(half, axis === 'y' ? 'front' : 'right');
-  const [i, j] = axis === 'y' ? [0, 2] : [1, 2];
+  const view = project(half, { y: 'front', x: 'right', z: 'top' }[axis]);
+  const [i, j] = { y: [0, 2], x: [1, 2], z: [0, 1] }[axis];
   const flat = (f, at) => {
     const bb = f.boundingBox.bounds;
     return Math.abs(bb[0][ai] - at) < 1e-3 && Math.abs(bb[1][ai] - at) < 1e-3;

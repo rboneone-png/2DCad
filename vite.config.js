@@ -1,4 +1,10 @@
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+const occ = createRequire(import.meta.url).resolve('replicad-opencascadejs');
+const wasmBytes = statSync(path.join(path.dirname(occ), 'replicad_single.wasm')).size;
 
 /** 產生 service worker:首次開啟後把所有檔案存起來,之後離線也能用 */
 function offline() {
@@ -47,6 +53,7 @@ self.addEventListener('fetch', (e) => {
 
 export default {
   base: './',
+  define: { __WASM_BYTES__: wasmBytes },
   plugins: [offline()],
   worker: { format: 'es' },
   build: { chunkSizeWarningLimit: 1500 },

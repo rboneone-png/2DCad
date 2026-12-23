@@ -95,3 +95,7 @@ svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: non
   svg .grab { display: none; }
   svg .override, svg .stale, svg text.DIM, svg text.selected, svg text.userText.selected { fill: #111 !important; }
 }
+
+#progress { width: 120px; }
+aside button.aux { display: block; margin: 4px 0; }
+#modelPanel #parts { margin-top: 6px; }

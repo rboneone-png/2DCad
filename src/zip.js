@@ -28,7 +28,7 @@ export function zip(files) {
   };
   for (const file of files) {
     const name = enc.encode(file.name);
-    const data = enc.encode(file.text);
+    const data = file.data || enc.encode(file.text);
     const crc = crc32(data);
     // 0x0800: 檔名為 UTF-8
     const common = (w) => { w.u16(20); w.u16(0x0800); w.u16(0); w.u16(0); w.u16(0x21); w.u32(crc); w.u32(data.length); w.u32(data.length); w.u16(name.length); };
