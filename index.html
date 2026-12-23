@@ -35,6 +35,9 @@
         <span class="sep"></span>
         <select id="paper"><option>A4</option><option selected>A3</option><option>A2</option></select>
         <button id="reset" title="還原所有刪除與拖曳過的自動尺寸">還原自動標註</button>
+        <button id="zoomOut" title="縮小">－</button>
+        <button id="zoomIn" title="放大">＋</button>
+        <button id="fit" title="顯示整張圖 (雙擊空白處也可以)">全圖</button>
         <span id="hint"></span>
       </div>
       <div id="sheet"><p class="empty">開啟 STEP 檔,或按「範例零件」試用。<br>檔案只在您的瀏覽器裡處理,不會上傳。</p></div>
@@ -50,6 +53,10 @@
         <label>材料<input data-title="material"></label>
         <label>繪圖<input data-title="author"></label>
         <label>日期<input data-title="date" type="date"></label>
+      </details>
+      <details>
+        <summary>手勢操作</summary>
+        <p class="note">縮放:滾輪或雙指開合<br>平移:拖曳空白處或雙指拖曳<br>全圖:雙擊空白處<br>復原:兩指輕點圖面<br>重做:三指輕點圖面<br>鎖點:按住移到目標,看到標記後放開</p>
       </details>
       <p class="note">公差、基準與加工標註無法自動判斷,出圖前請人工檢查。</p>
     </aside>

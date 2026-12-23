@@ -15,6 +15,13 @@ test('自動標註外形、孔徑、孔位、圓角', () => {
   assert.equal(new Set(dims.map((d) => d.id)).size, dims.length);
 });
 
+test('延伸線接到實際圖形', () => {
+  const dims = autoDims(model.snapshot([]));
+  const at = (id) => dims.find((d) => d.id === id).p2.map(Math.round);
+  assert.deepEqual(at('ov:z'), [62, 18]); // 總高接到凸台左上角
+  assert.deepEqual(at('lvl:z:0'), [32, 6]); // 沉頭孔底面
+});
+
 test('修改後尺寸 id 穩定、數值更新', () => {
   const before_ = autoDims(model.snapshot([]));
   const dia = before_.find((d) => label(d) === '5×⌀8');

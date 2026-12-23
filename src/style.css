@@ -14,8 +14,8 @@ main { flex: 1; display: flex; min-height: 0; }
 #board { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #e8ebf0; }
 #tools { padding: 6px 12px; background: #f6f7f9; }
 #hint { color: #1c64d9; }
-#sheet { flex: 1; min-height: 0; padding: 12px; }
-#sheet svg { width: 100%; height: 100%; touch-action: none; user-select: none; }
+#sheet { flex: 1; min-height: 0; padding: 12px; overflow: hidden; touch-action: none; }
+#sheet svg { width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .empty { text-align: center; margin-top: 20vh; color: #5a6474; }
 aside { width: 320px; overflow: auto; border-left: 1px solid #d5dae2; padding: 10px; }
 #view3d { height: 240px; background: #f0f2f5; border-radius: 8px; overflow: hidden; margin-bottom: 6px; }
@@ -44,9 +44,11 @@ svg .stale { fill: #e07a00 !important; }
 svg .selected { stroke: #1c64d9; }
 svg text.selected, svg text.DIM.selected, svg polygon.selected { fill: #1c64d9 !important; stroke: none; }
 svg .grab { stroke: transparent; stroke-width: 3; fill: none; cursor: move; }
-svg .snap { fill: #1c64d9; fill-opacity: .25; stroke: #1c64d9; stroke-width: .2; cursor: crosshair; }
-svg .snap.picked { fill-opacity: 1; }
-svg .pick { stroke: #1c64d9; stroke-opacity: .25; stroke-width: 2; fill: none; cursor: crosshair; }
+svg .snap { fill: none; stroke: #e6007e; pointer-events: none; }
+svg .snap.on { fill: #e6007e; }
+svg .guide { stroke: #e6007e; stroke-dasharray: 3 2; fill: none; pointer-events: none; }
+svg text.snapName { fill: #e6007e; pointer-events: none; }
+svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: none; }
 
 @media print {
   header, #tools, aside { display: none !important; }
@@ -56,6 +58,7 @@ svg .pick { stroke: #1c64d9; stroke-opacity: .25; stroke-width: 2; fill: none; c
   svg polygon.DIM { fill: #111; stroke: none; }
   svg text.DIM { stroke: none; }
   svg .selected { stroke: #0b6b50; }
-  svg .grab, svg .snap, svg .pick { display: none; }
+  #overlay { display: none; }
+  svg .grab { display: none; }
   svg .override, svg .stale, svg text.DIM, svg text.selected { fill: #111 !important; }
 }

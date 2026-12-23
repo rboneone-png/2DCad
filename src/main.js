@@ -1,6 +1,8 @@
 import { autoDims, sheet, label, valueOf, fmt, toPaper, VIEW_AXES, AXES } from './drawing.js';
 import { toDxf } from './dxf.js';
 import { createViewer } from './view3d.js';
+import { snapData, findSnap, findCurve, isOnGeometry, SNAP_NAMES } from './snap.js';
+import { createGestures } from './gestures.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -98,6 +100,7 @@ async function load(text, name, saved) {
     undo = [];
     redo = [];
     selected = null;
+    gestures.fit();
     viewer.show(snap);
     render();
     status(`已載入 ${name}`);
@@ -113,27 +116,18 @@ function currentDims() {
   const auto = autoDims(snap);
   // 手動尺寸的端點必須仍落在圖形上,否則以橘色提醒
   const manual = state.manual.map((m) => {
-    const s = snapPoints(m.view);
-    const on = (p) => s.points.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.01);
-    const onCircle = (d) => s.circles.some((c) => Math.abs(c.r - d.r) < 1e-3 && Math.hypot(c.c[0] - d.c[0], c.c[1] - d.c[1]) < 0.01);
-    return { ...m, stale: m.c ? !onCircle(m) : !(on(m.p1) && on(m.p2)) };
+    const data = dataOf(m.view);
+    const onCircle = (d) => data.curves.some((c) => Math.abs(c.r - d.r) < 1e-3 && Math.hypot(c.c[0] - d.c[0], c.c[1] - d.c[1]) < 0.01);
+    return { ...m, stale: m.c ? !onCircle(m) : !(isOnGeometry(data, m.p1) && isOnGeometry(data, m.p2)) };
   });
   return [...auto, ...manual];
 }
 
-function snapPoints(view) {
-  const points = [];
-  const circles = [];
-  for (const g of [...snap.views[view].visible, ...snap.views[view].hidden]) {
-    if (g.t === 'line' || g.t === 'poly') points.push(g.p[0], g.p.at(-1));
-    else {
-      circles.push(g);
-      points.push(g.c);
-      const angles = g.t === 'arc' ? [g.a0, g.a1] : [0, 90, 180, 270];
-      for (const a of angles) points.push([g.c[0] + g.r * Math.cos((a * Math.PI) / 180), g.c[1] + g.r * Math.sin((a * Math.PI) / 180)]);
-    }
-  }
-  return { points, circles };
+const snapCache = new WeakMap();
+function dataOf(name) {
+  const view = snap.views[name];
+  if (!snapCache.has(view)) snapCache.set(view, snapData(view));
+  return snapCache.get(view);
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -174,45 +168,102 @@ function renderSheet() {
       svg.append(grab);
     }
   }
-  if (mode) addPickTargets(svg, y);
-  svg.addEventListener('pointerdown', startDrag);
+  svg.append(svgEl('g', { id: 'overlay' }));
+  gestures.setPaper(W, H);
   $('#sheet').replaceChildren(svg);
+  gestures.apply();
+  drawOverlay();
 }
 
-function addPickTargets(svg, y) {
+// ---- 鎖點 ----
+let hoverSnap = null;
+
+/** 指標位置 → 最近的鎖點 (三個正投影視圖) */
+function locate(e) {
+  const p = gestures.toSvg(e.clientX, e.clientY);
+  const paper = [p.x, drawn.H - p.y];
+  // 鎖定範圍以螢幕像素計,觸控較寬
+  const tol = gestures.unit() * (e.pointerType === 'mouse' ? 10 : 22);
+  let best = null;
   for (const name of ['front', 'top', 'right']) {
+    // 第二點必須與第一點在同一視圖
+    if (picks.length && picks[0].view !== name) continue;
     const v = drawn.views[name];
-    const { points, circles } = snapPoints(name);
+    const q = [(paper[0] - v.x) / v.scale + v.lo[0], (paper[1] - v.y) / v.scale + v.lo[1]];
+    let hit;
     if (mode === 'dia' || mode === 'r') {
-      for (const c of circles) {
-        const [cx, cy] = toPaper(v, c.c);
-        const n = svgEl('circle', { cx, cy: y(cy), r: c.r * v.scale, class: 'pick' });
-        n.addEventListener('click', () => addManual({ view: name, kind: mode, c: c.c, r: c.r, angle: c.t === 'arc' ? (((c.a0 + ((c.a1 - c.a0 + 360) % 360) / 2) * Math.PI) / 180) : undefined }));
-        svg.append(n);
-      }
-    } else {
-      const seen = new Set();
-      for (const p of points) {
-        const key = `${p[0].toFixed(3)},${p[1].toFixed(3)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const [cx, cy] = toPaper(v, p);
-        const on = picks.some((q) => q.view === name && q.p === p);
-        const n = svgEl('circle', { cx, cy: y(cy), r: 1.3, class: on ? 'snap picked' : 'snap' });
-        n.addEventListener('click', () => pickPoint(name, p));
-        svg.append(n);
-      }
-    }
+      const curve = findCurve(dataOf(name), q, tol / v.scale);
+      hit = curve && { curve, p: curve.c, type: 'center' };
+    } else hit = findSnap(dataOf(name), q, tol / v.scale);
+    if (!hit) continue;
+    const d = hit.curve ? 0 : Math.hypot(hit.p[0] - q[0], hit.p[1] - q[1]) * v.scale;
+    if (!best || d < best.d) best = { ...hit, view: name, d };
   }
+  return best;
+}
+
+/** 鎖點標記與預覽線,只更新疊圖層 */
+function drawOverlay() {
+  const layer = $('#sheet #overlay');
+  if (!layer) return;
+  layer.replaceChildren();
+  if (!mode) return;
+  const u = gestures.unit();
+  const screen = (view, p) => { const [x, y] = toPaper(drawn.views[view], p); return [x, drawn.H - y]; };
+  const mark = (x, y, type) => {
+    const r = 6 * u;
+    const shapes = {
+      end: () => svgEl('rect', { x: x - r, y: y - r, width: 2 * r, height: 2 * r }),
+      mid: () => svgEl('polygon', { points: `${x},${y - r} ${x + r},${y + r} ${x - r},${y + r}` }),
+      center: () => svgEl('circle', { cx: x, cy: y, r }),
+      quad: () => svgEl('polygon', { points: `${x},${y - r} ${x + r},${y} ${x},${y + r} ${x - r},${y}` }),
+      int: () => svgEl('path', { d: `M ${x - r} ${y - r} L ${x + r} ${y + r} M ${x + r} ${y - r} L ${x - r} ${y + r}` }),
+      on: () => svgEl('circle', { cx: x, cy: y, r: r / 2 }),
+    };
+    const n = shapes[type]();
+    n.setAttribute('class', `snap ${type}`);
+    n.style.strokeWidth = 1.5 * u;
+    layer.append(n);
+  };
+  if (picks.length) mark(...screen(picks[0].view, picks[0].p), 'end');
+  if (!hoverSnap) return;
+  const [x, y] = screen(hoverSnap.view, hoverSnap.p);
+  if (hoverSnap.curve) {
+    const c = svgEl('circle', { cx: x, cy: y, r: hoverSnap.curve.r * drawn.views[hoverSnap.view].scale, class: 'pick' });
+    c.style.strokeWidth = 5 * u;
+    layer.append(c);
+  }
+  if (picks.length) {
+    const [x1, y1] = screen(picks[0].view, picks[0].p);
+    const guide = svgEl('line', { x1, y1, x2: x, y2: y, class: 'guide' });
+    guide.style.strokeWidth = u;
+    layer.append(guide);
+  }
+  mark(x, y, hoverSnap.type);
+  const label = svgEl('text', { x: x + 10 * u, y: y - 10 * u, 'font-size': 13 * u, class: 'snapName' });
+  label.textContent = hoverSnap.curve ? (mode === 'dia' ? '直徑' : '半徑') : SNAP_NAMES[hoverSnap.type];
+  layer.append(label);
+}
+
+function hover(e) {
+  hoverSnap = mode && e ? locate(e) : null;
+  drawOverlay();
+}
+
+function commitPick(hit) {
+  if (hit.curve) {
+    const c = hit.curve;
+    const angle = c.t === 'arc' ? ((c.a0 + ((c.a1 - c.a0 + 360) % 360) / 2) * Math.PI) / 180 : undefined;
+    addManual({ view: hit.view, kind: mode, c: c.c, r: c.r, angle });
+  } else pickPoint(hit.view, hit.p);
 }
 
 function pickPoint(view, p) {
-  if (picks.length && picks[0].view !== view) picks = [];
   picks.push({ view, p });
-  if (picks.length < 2) { $('#hint').textContent = '再點第二個點'; renderSheet(); return; }
+  if (picks.length < 2) { $('#hint').textContent = '再點第二個點'; drawOverlay(); return; }
   const [a, b] = picks;
   const d = { view, kind: mode, p1: a.p, p2: b.p };
-  if (valueOf(d) < 1e-6) { picks = []; status('這兩點在此方向的距離是 0', true); renderSheet(); return; }
+  if (valueOf(d) < 1e-6) { picks = []; status('這兩點在此方向的距離是 0', true); drawOverlay(); return; }
   addManual(d);
 }
 
@@ -226,43 +277,73 @@ function addManual(dim) {
 function setMode(next) {
   mode = next;
   picks = [];
+  hoverSnap = null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : mode === 'dia' || mode === 'r' ? '點一個圓或圓弧 (Esc 取消)' : '點第一個點 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
   if (snap) renderSheet();
 }
 
-function startDrag(e) {
-  const id = e.target.dataset?.dim || e.target.previousSibling?.dataset?.dim;
-  if (mode) return;
-  if (!id) { if (selected) { selected = null; render(); } return; }
-  const svg = e.currentTarget;
-  // 拖曳中圖面會重畫,所以在開始時就固定座標轉換
-  const ctm = svg.getScreenCTM().inverse();
+/** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
+function startAction(e) {
+  if (mode) {
+    hover(e);
+    return {
+      move: hover,
+      end: (ev) => { const hit = locate(ev); hoverSnap = null; if (hit) commitPick(hit); else drawOverlay(); },
+      cancel: () => { hoverSnap = null; drawOverlay(); },
+    };
+  }
+  const hit = document.elementFromPoint(e.clientX, e.clientY);
+  const id = hit?.dataset?.dim || (hit?.classList.contains('grab') ? hit.previousSibling?.dataset?.dim : null);
+  return id ? dragDim(e, id) : null;
+}
+
+/** 拖曳尺寸;尺寸線靠近同方向的其他尺寸線時自動對齊 */
+function dragDim(e, id) {
+  const ctm = $('#sheet svg').getScreenCTM().inverse();
   const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm);
   const start = point(e);
   const before = state.overrides[id]?.drag || [0, 0];
+  const main = drawn.prims.find((p) => p.dim === id && (p.main === 'h' || p.main === 'v'));
+  const axis = main?.main === 'h' ? 1 : 0;
+  const others = main ? drawn.prims.filter((p) => p.dim !== id && p.main === main.main).map((p) => p.a[axis]) : [];
+  const tol = gestures.unit() * 8;
   let drag = null;
   selected = id;
-  const move = (ev) => {
-    const p = point(ev);
-    const d = [p.x - start.x, start.y - p.y];
-    if (!drag && Math.hypot(...d) < 0.8) return;
-    drag = [before[0] + d[0], before[1] + d[1]];
-    // 拖曳中只重畫圖面
+  const preview = () => {
     const keep = state.overrides;
     state.overrides = { ...keep, [id]: { ...keep[id], drag } };
     renderSheet();
     state.overrides = keep;
   };
-  const up = () => {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-    if (drag) commit((s) => { s.overrides[id] = { ...s.overrides[id], drag }; });
-    else render();
+  return {
+    move(ev) {
+      const p = point(ev);
+      const d = [p.x - start.x, start.y - p.y];
+      if (!drag && Math.hypot(...d) < 0.8) return;
+      drag = [before[0] + d[0], before[1] + d[1]];
+      if (main) {
+        const level = main.a[axis] + d[axis];
+        const near = others.filter((o) => Math.abs(o - level) <= tol).sort((a, b) => Math.abs(a - level) - Math.abs(b - level))[0];
+        if (near !== undefined) drag[axis] += near - level;
+      }
+      preview();
+    },
+    end() {
+      if (drag) commit((s) => { s.overrides[id] = { ...s.overrides[id], drag }; });
+      else render();
+    },
+    cancel() { drag = null; render(); },
   };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', up);
 }
+
+const gestures = createGestures($('#sheet'), {
+  start: startAction,
+  hover,
+  undo: () => history(undo, redo),
+  redo: () => history(redo, undo),
+  blankTap: () => { if (selected) { selected = null; render(); } },
+});
 
 // ---- 修改模型 ----
 const holeById = (id) => snap.features.holes.find((h) => h.id === id);
@@ -435,6 +516,9 @@ $('#pdf').onclick = () => {
 
 $('#undo').onclick = () => history(undo, redo);
 $('#redo').onclick = () => history(redo, undo);
+$('#fit').onclick = () => gestures.fit();
+$('#zoomIn').onclick = () => gestures.zoom(1.4);
+$('#zoomOut').onclick = () => gestures.zoom(1 / 1.4);
 $('#paper').onchange = (e) => commit((s) => { s.paper = e.target.value; });
 $('#reset').onclick = () => commit((s) => {
   const manual = new Set(s.manual.map((m) => m.id));

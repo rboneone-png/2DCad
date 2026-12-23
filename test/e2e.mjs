@@ -48,16 +48,60 @@ const moved = (await label.boundingBox()).y - b.y;
 assert.ok(moved > 10 && moved < 60, `拖曳距離 ${moved}`);
 
 const count = (await texts()).length;
+// 自動鎖點:點在角落附近即可吸附到端點
+await page.click('#sheet text.DIM:text-is("60")'); // 選取任一尺寸不影響新增
 await page.click('[data-mode="h"]');
-const snaps = page.locator('#sheet .snap');
-await snaps.nth(0).click();
-const n = await snaps.count();
-for (let i = 1; i < n && (await texts()).length === count; i++) {
-  await snaps.nth(i).click({ force: true });
-  if (!(await page.locator('#sheet .snap').count())) break;
-}
+// 取前視圖最下方水平線的兩端 (圖紙座標 → 螢幕座標)
+const ends = await page.evaluate(() => {
+  const svg = document.querySelector('#sheet svg');
+  const lines = [...svg.querySelectorAll('line.OUTLINE')].map((l) => ['x1', 'y1', 'x2', 'y2'].map((k) => +l.getAttribute(k)))
+    .filter((l) => Math.abs(l[1] - l[3]) < 0.01).sort((a, b) => b[1] - a[1] || Math.abs(b[2] - b[0]) - Math.abs(a[2] - a[0]));
+  const [x1, y, x2] = lines[0];
+  return [[x1, y], [x2, y]].map((p) => { const q = new DOMPoint(...p).matrixTransform(svg.getScreenCTM()); return [q.x, q.y]; });
+});
+await page.mouse.move(ends[0][0] + 5, ends[0][1] + 4);
+assert.match(await page.textContent('#sheet .snapName'), /端點|交點/, '顯示鎖點類型');
+await page.mouse.down(); await page.mouse.up();
+await page.mouse.move(ends[1][0] - 4, ends[1][1] + 5);
+await page.mouse.down(); await page.mouse.up();
 await page.waitForTimeout(200);
-assert.equal((await texts()).length, count + 1, '手動新增');
+assert.equal((await texts()).length, count + 1, '鎖點新增尺寸');
+assert.equal(await page.locator('#sheet .stale').count(), 0);
+
+// 手勢:滾輪縮放、拖曳平移、雙擊全圖
+const viewBox = () => page.getAttribute('#sheet svg', 'viewBox');
+const full = await viewBox();
+const board = await page.locator('#sheet').boundingBox();
+const empty = [board.x + 30, board.y + 30];
+await page.mouse.move(...empty);
+await page.mouse.wheel(0, -500);
+await page.waitForTimeout(100);
+const zoomed = await viewBox();
+assert.ok(+zoomed.split(' ')[2] < +full.split(' ')[2], '滾輪縮放');
+await page.mouse.down(); await page.mouse.move(empty[0] + 80, empty[1] + 60, { steps: 4 }); await page.mouse.up();
+assert.notEqual(await viewBox(), zoomed, '拖曳平移');
+await page.click('#fit');
+assert.equal(await viewBox(), full, '全圖');
+
+// 觸控:雙指縮放、兩指點復原、三指點重做
+const cdp = await page.context().newCDPSession(page);
+const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+const mid = [board.x + board.width / 2, board.y + board.height / 2];
+const pair = (d) => [[mid[0] - d, mid[1]], [mid[0] + d, mid[1]]];
+await touch('touchStart', pair(40));
+for (const d of [60, 90, 130]) await touch('touchMove', pair(d));
+await touch('touchEnd', []);
+assert.ok(+(await viewBox()).split(' ')[2] < +full.split(' ')[2], '雙指放大');
+await page.click('#fit');
+const before2 = (await texts()).length;
+await touch('touchStart', pair(40)); await touch('touchEnd', []);
+await page.waitForTimeout(300);
+assert.equal((await texts()).length, before2 - 1, '兩指點復原');
+await touch('touchStart', [...pair(40), [mid[0], mid[1] + 60]]); await touch('touchEnd', []);
+await page.waitForTimeout(300);
+assert.equal((await texts()).length, before2, '三指點重做');
+const newDim = await page.locator('#sheet svg text.DIM').last();
+await newDim.click();
 await page.click('#delete');
 await page.waitForTimeout(200);
 assert.equal((await texts()).length, count, '刪除');
