@@ -47,11 +47,26 @@ aside label > input { flex: 1; min-width: 0; }
 }
 /* 16px 以下的輸入框在手機上聚焦時會自動放大整頁 */
 @media (pointer: coarse) { #dimPanel input, #dimPanel textarea, #dimPanel select { font-size: 16px; } }
+/* 工具列分頁與下拉選單 */
+.tabs { display: flex; margin-right: 6px; }
+.tabs button { border-radius: 0; margin-left: -1px; }
+.tabs button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.tabs button:last-child { border-radius: 0 6px 6px 0; }
+.tabs button.active { background: #1c64d9; border-color: #1c64d9; color: #fff; }
+.group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.group[hidden] { display: none; }
+.group.zoom { margin-left: auto; }
+.menu { position: fixed; inset: auto; margin: 0; padding: 6px; min-width: 140px; border: 1px solid #d5dae2; border-radius: 8px; background: #fff; box-shadow: 0 6px 24px rgb(0 0 0 / 16%); }
+.menu:popover-open { display: flex; flex-direction: column; gap: 4px; }
+.menu > * { text-align: left; }
+
 /* 手機:工具列各排成一行、左右滑動,把高度留給圖面 */
 @media (max-width: 800px) {
   body { height: auto; }
   header, #tools { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; scrollbar-width: none; }
-  header > *, #tools > * { flex: none; white-space: nowrap; }
+  header > *, #tools > *, .group > * { flex: none; white-space: nowrap; }
+  .group { flex-wrap: nowrap; }
+  .group.zoom { margin-left: 0; }
   header b { font-size: 15px; margin-right: 2px; }
   #status { margin-left: 8px; }
   main { flex-direction: column; }

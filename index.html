@@ -16,18 +16,23 @@
     <b>2DCad</b>
     <label class="btn primary">開啟 STEP<input id="file" type="file" accept=".step,.stp" hidden></label>
     <button id="sample">範例零件</button>
-    <label class="btn" title="一次處理多個 STEP,下載 DXF、SVG、PDF 壓縮檔">批次<input id="batch" type="file" accept=".step,.stp" multiple hidden></label>
-    <label class="btn">開啟專案<input id="project" type="file" accept=".json" hidden></label>
-    <button id="save" data-need>存專案</button>
+    <button popovertarget="menuFile">檔案 ▾</button>
+    <div id="menuFile" class="menu" popover>
+      <label class="btn">開啟專案<input id="project" type="file" accept=".json" hidden></label>
+      <button id="save" data-need>存專案</button>
+      <label class="btn" title="一次處理多個 STEP,下載 DXF、SVG、PDF 壓縮檔">批次處理<input id="batch" type="file" accept=".step,.stp" multiple hidden></label>
+    </div>
+    <button popovertarget="menuExport">匯出 ▾</button>
+    <div id="menuExport" class="menu" popover>
+      <button id="pdf" data-need>下載 PDF</button>
+      <button id="print" data-need>列印</button>
+      <button id="dxf" data-need>匯出 DXF</button>
+      <button id="stp" data-need>匯出 STEP</button>
+    </div>
     <button id="restore" class="primary" hidden></button>
     <span class="sep"></span>
     <button id="undo" title="Ctrl+Z">復原</button>
     <button id="redo" title="Ctrl+Y">重做</button>
-    <span class="sep"></span>
-    <button id="dxf" data-need>匯出 DXF</button>
-    <button id="pdf" data-need >下載 PDF</button>
-    <button id="print" data-need>列印</button>
-    <button id="stp" data-need>匯出 STEP</button>
     <span id="saved" class="note"></span>
     <button id="update" class="primary" hidden>有新版本,點此更新</button>
     <progress id="progress" max="100" value="0" hidden></progress>
@@ -36,28 +41,37 @@
   <main>
     <section id="board">
       <div id="tools">
-        <span>新增尺寸:</span>
-        <button data-mode="h">水平</button>
-        <button data-mode="v">垂直</button>
-        <button data-mode="aligned">斜向</button>
-        <button data-mode="dia">直徑</button>
-        <button data-mode="r">半徑</button>
-        <span class="sep"></span>
-        <span>註解:</span>
-        <button data-mode="text">＋文字</button>
-        <button data-mode="leader">引線</button>
-        <button data-mode="rough">粗糙度</button>
-        <button data-mode="gdt">幾何公差</button>
-        <button data-mode="datum">基準</button>
-        <button data-mode="detail">局部放大</button>
-        <span class="sep"></span>
-        <select id="paper"><option>A4</option><option selected>A3</option><option>A2</option></select>
-        <select id="angle" title="投影法"><option value="third">第三角法</option><option value="first">第一角法</option></select>
-        <label class="check"><input id="holeTable" type="checkbox">孔表</label>
-        <button id="reset" title="還原所有刪除與拖曳過的自動尺寸">還原自動標註</button>
-        <button id="zoomOut" title="縮小">－</button>
-        <button id="zoomIn" title="放大">＋</button>
-        <button id="fit" title="顯示整張圖 (雙擊空白處也可以)">全圖</button>
+        <div class="tabs">
+          <button data-tab="dim" class="active">尺寸</button>
+          <button data-tab="note">註解</button>
+          <button data-tab="view">圖面</button>
+        </div>
+        <div class="group" data-panel="dim">
+          <button data-mode="h">水平</button>
+          <button data-mode="v">垂直</button>
+          <button data-mode="aligned">斜向</button>
+          <button data-mode="dia">直徑</button>
+          <button data-mode="r">半徑</button>
+          <button id="reset" title="還原所有刪除與拖曳過的自動尺寸">還原自動標註</button>
+        </div>
+        <div class="group" data-panel="note" hidden>
+          <button data-mode="text">＋文字</button>
+          <button data-mode="leader">引線</button>
+          <button data-mode="rough">粗糙度</button>
+          <button data-mode="gdt">幾何公差</button>
+          <button data-mode="datum">基準</button>
+          <button data-mode="detail">局部放大</button>
+        </div>
+        <div class="group" data-panel="view" hidden>
+          <select id="paper" title="紙張"><option>A4</option><option selected>A3</option><option>A2</option></select>
+          <select id="angle" title="投影法"><option value="third">第三角法</option><option value="first">第一角法</option></select>
+          <label class="check"><input id="holeTable" type="checkbox">孔表</label>
+        </div>
+        <div class="group zoom">
+          <button id="zoomOut" title="縮小">－</button>
+          <button id="zoomIn" title="放大">＋</button>
+          <button id="fit" title="顯示整張圖 (雙擊空白處也可以)">全圖</button>
+        </div>
       </div>
       <div id="canvas">
         <div id="sheet"><p class="empty">開啟 STEP 檔,或按「範例零件」試用。<br>檔案只在您的瀏覽器裡處理,不會上傳。</p></div>

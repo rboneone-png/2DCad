@@ -1,0 +1,16 @@
+// 各模組共用的目前狀態
+export const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], section: null, bom: {}, paper: 'A3', angle: 'third', holeTable: false, explode: 0, title: { date: new Date().toLocaleDateString('sv') } });
+
+export const app = {
+  state: blankState(),
+  source: null, // 原始 STEP 文字
+  fileName: 'part',
+  snap: null,
+  drawn: null,
+  dims: [],
+  undo: [],
+  redo: [],
+  selected: null,
+  busy: false,
+  dirty: false,
+};

@@ -1,0 +1,115 @@
+// 匯出與批次處理
+import { el, $, status } from './dom.js';
+import { app } from './state.js';
+import { toDxf } from '../dxf.js';
+import { call } from './client.js';
+import { setMode } from './interact.js';
+import { makePdf } from '../pdf.js';
+import { svgFile } from '../svg.js';
+import { sheet, autoDims } from '../drawing.js';
+import { zip } from '../zip.js';
+import { companyDefaults } from './title.js';
+
+// ---- 檔案 ----
+export function download(content, name, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$('#dxf').onclick = () => download(toDxf(app.drawn.prims, app.drawn.scale), `${app.fileName}.dxf`, 'application/dxf');
+$('#stp').onclick = async () => {
+  if (app.busy) return;
+  const { text } = await call('step');
+  download(text, `${app.fileName}.step`, 'application/step');
+};
+$('#pdf').onclick = async () => {
+  setMode(null);
+  status('產生 PDF…');
+  try {
+    download(await makePdf([app.drawn]), `${app.fileName}.pdf`, 'application/pdf');
+    status('已下載 PDF');
+  } catch (e) {
+    status(`PDF 產生失敗:${e.message},可改用「列印」`, true);
+  }
+};
+$('#print').onclick = () => {
+  setMode(null);
+  window.print();
+};
+const exportFiles = async (s, name) => [
+  { name: `${name}.dxf`, text: toDxf(s.prims, s.scale) },
+  { name: `${name}.svg`, text: svgFile(s) },
+  { name: `${name}.pdf`, data: await makePdf([s]) },
+];
+/** 組合件:每種零件各出一張圖,另附合併的 PDF */
+export async function exportParts() {
+  if (app.busy) return;
+  app.busy = true;
+  const out = [];
+  const sheets = [];
+  const used = new Set();
+  try {
+    for (const [i, row] of app.drawn.rows.entries()) {
+      status(`零件出圖 ${i + 1}/${app.drawn.rows.length}…`);
+      const res = await call('part', { index: app.snap.features.parts.indexOf(row.part) });
+      const safe = row.name.replace(/[\\/:*?"<>|]/g, '_');
+      let name = `${row.no}-${safe}`;
+      for (let k = 2; used.has(name); k++) name = `${row.no}-${safe}-${k}`;
+      used.add(name);
+      const s = sheet({
+        views: res.views, dims: autoDims(res, { holeTable: app.state.holeTable }), overrides: {}, features: res.features, bbox: res.bbox,
+        paper: app.state.paper, angle: app.state.angle, holeTable: app.state.holeTable, title: { ...app.state.title, name: row.name, material: app.state.bom[row.key]?.material || app.state.title.material },
+      });
+      sheets.push(s);
+      out.push(...await exportFiles(s, name));
+    }
+    out.push({ name: `${app.fileName}-全部零件.pdf`, data: await makePdf(sheets) });
+    download(zip(out), `${app.fileName}-零件圖.zip`, 'application/zip');
+    status(`已產生 ${sheets.length} 個零件的圖`);
+  } catch (e) {
+    status(e.message, true);
+  } finally {
+    app.busy = false;
+  }
+}
+// ---- 批次處理:多個 STEP → DXF、SVG、PDF,打包成 ZIP ----
+$('#batch').addEventListener('change', async () => {
+  const files = [...$('#batch').files];
+  $('#batch').value = '';
+  if (!files.length) return;
+  // 另開一個背景核心,不影響目前畫面上的圖
+  const temp = new Worker(new URL('../worker.js', import.meta.url), { type: 'module' });
+  const ask = (args) => new Promise((resolve, reject) => {
+    temp.onmessage = ({ data }) => {
+      if (data.progress !== undefined) return;
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.result);
+    };
+    temp.onerror = () => reject(new Error('CAD 核心載入失敗'));
+    temp.postMessage({ id: 1, cmd: 'load', ...args });
+  });
+  const out = [];
+  const failed = [];
+  const used = new Set();
+  const settings = app.state;
+  for (const [i, file] of files.entries()) {
+    status(`批次處理 ${i + 1}/${files.length}…`);
+    let name = file.name.replace(/\.(step|stp)$/i, '');
+    for (let k = 2; used.has(name); k++) name = `${file.name.replace(/\.(step|stp)$/i, '')}-${k}`;
+    used.add(name);
+    try {
+      const res = await ask({ text: await file.text() });
+      const s = sheet({
+        views: res.views, dims: autoDims(res, { holeTable: settings.holeTable }), overrides: {}, features: res.features, bbox: res.bbox, names: res.names,
+        paper: settings.paper, angle: settings.angle, holeTable: settings.holeTable, title: { ...settings.title, ...companyDefaults(), name },
+      });
+      out.push(...await exportFiles(s, name));
+    } catch (e) {
+      failed.push(`${file.name}: ${e.message}`);
+    }
+  }
+  temp.terminate();
+  if (failed.length) out.push({ name: '失敗清單.txt', text: failed.join('\n') });
+  download(zip(out), '2dcad-batch.zip', 'application/zip');
+  status(`批次完成:${files.length - failed.length} 個成功${failed.length ? `,${failed.length} 個失敗` : ''}`, failed.length > 0);
+});
