@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>2DCad — STEP 自動尺寸圖</title>
   <style id="pageStyle"></style>
-  <script type="module" crossorigin src="./assets/index-Bggh49Lo.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-B4OD23Yf.css">
+  <script type="module" crossorigin src="./assets/index-C7XBpBeL.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DT4y-tWo.css">
 </head>
 <body>
   <header>
@@ -33,6 +33,7 @@
         <button data-mode="aligned">斜向</button>
         <button data-mode="dia">直徑</button>
         <button data-mode="r">半徑</button>
+        <button data-mode="text">＋文字</button>
         <span class="sep"></span>
         <select id="paper"><option>A4</option><option selected>A3</option><option>A2</option></select>
         <button id="reset" title="還原所有刪除與拖曳過的自動尺寸">還原自動標註</button>
@@ -41,12 +42,14 @@
         <button id="fit" title="顯示整張圖 (雙擊空白處也可以)">全圖</button>
         <span id="hint"></span>
       </div>
-      <div id="sheet"><p class="empty">開啟 STEP 檔,或按「範例零件」試用。<br>檔案只在您的瀏覽器裡處理,不會上傳。</p></div>
+      <div id="canvas">
+        <div id="sheet"><p class="empty">開啟 STEP 檔,或按「範例零件」試用。<br>檔案只在您的瀏覽器裡處理,不會上傳。</p></div>
+        <div id="dimPanel"></div>
+      </div>
     </section>
     <aside>
       <div id="view3d"></div>
       <div id="rotate" class="row"><span>轉向:</span><button data-axis="x">繞 X</button><button data-axis="y">繞 Y</button><button data-axis="z">繞 Z</button></div>
-      <div id="dimPanel"></div>
       <div id="modelPanel"></div>
       <details>
         <summary>標題欄</summary>
