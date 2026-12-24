@@ -4,7 +4,7 @@ const MAX_VIEWS = 2;
 
 /** 紙面上太小、看不清楚的尺寸;回傳它的大小 (mm) 與位置 (模型座標) */
 function small(d, scale) {
-  if (d.id.startsWith('m') || d.link?.type === 'holepos') return null; // 手動尺寸與定位尺寸不搬
+  if (d.id.startsWith('m') || d.kind === 'ang' || d.link?.type === 'holepos') return null; // 手動尺寸與定位尺寸不搬
   if (d.kind === 'h' || d.kind === 'v') {
     const i = d.kind === 'h' ? 0 : 1;
     const size = Math.abs(d.p2[i] - d.p1[i]) * scale;

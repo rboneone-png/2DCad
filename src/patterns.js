@@ -33,6 +33,13 @@ export function boltCircles(holes, cross, axes) {
   return out;
 }
 
+/** 第一孔由 +X 逆時針量的角度;有孔落在 0/90/180/270° 時不需要,回傳 null */
+export function startAngle({ holes, c, cross: axes }) {
+  const angles = holes.map((h) => ((Math.atan2(h.start[axes[1]] - c[1], h.start[axes[0]] - c[0]) * 180) / Math.PI + 360) % 360);
+  if (angles.some((a) => Math.abs(a - Math.round(a / 90) * 90) < 0.5)) return null;
+  return Math.round(Math.min(...angles) * 100) / 100;
+}
+
 /**
  * 沿座標軸 i 是否以 mid 為中心對稱。成立時回傳成對的孔 [{ d, low, high }],否則 null。
  */
