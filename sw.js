@@ -1,5 +1,5 @@
-const CACHE = '2dcad-71417940b09d';
-const FILES = ["./","manifest.webmanifest","icon-192.png","icon-512.png","THIRD_PARTY_NOTICES.txt","assets/index-CRYD7Db3.js","assets/index-X17MRr5B.css","assets/worker-rwxoxWdf.js","assets/__vite-browser-external-Bw6WFfhH.js","assets/replicad_single-g5eiaENB.wasm"];
+const CACHE = '2dcad-b392bce7a883';
+const FILES = ["./","manifest.webmanifest","icon-192.png","icon-512.png","THIRD_PARTY_NOTICES.txt","assets/index-CefSdhvT.js","assets/index-X17MRr5B.css","assets/worker-3ZwGet-m.js","assets/__vite-browser-external-CKa_m666.js","assets/replicad_single-g5eiaENB.wasm"];
 // 逐一下載並重試:一次全抓時,大檔案容易和頁面自己的下載衝突而整批失敗
 async function store() {
   const c = await caches.open(CACHE);
