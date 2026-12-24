@@ -112,5 +112,6 @@ svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: non
 }
 
 #progress { width: 120px; }
+#cancel:not([hidden]) + progress + #status, #cancel:not([hidden]) + #status { margin-left: 8px; }
 aside button.aux { display: block; margin: 4px 0; }
 #modelPanel #parts { margin-top: 6px; }

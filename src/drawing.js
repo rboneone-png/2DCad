@@ -24,13 +24,15 @@ function extent(geo) {
   return { lo, hi, w: hi[0] - lo[0], h: hi[1] - lo[1] };
 }
 
-export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 0) {
+export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 0, depth = {}) {
   const [W, H] = PAPERS[paper];
   const e = Object.fromEntries(Object.entries(views).map(([k, g]) => [k, extent(g)]));
   const first = angle === 'first';
-  const left = 45;
-  const bottom = 76;
-  const gap = 38;
+  // 尺寸堆疊越多層,留白越大,才不會超出圖框或蓋到隔壁視圖
+  const deep = (view, side) => depth[view]?.[side] || 0;
+  const left = Math.max(45, deep(first ? 'right' : 'front', 'left') + 18, first ? 0 : deep('top', 'left') + 18);
+  const bottom = Math.max(76, deep(first ? 'top' : 'front', 'bottom') + 32);
+  const gap = Math.max(38, first ? deep('front', 'left') + 16 : 0, first ? 0 : deep('top', 'right') + 8);
   const fitW = (W - left - gap - 40) / Math.max(e.front.w + e.right.w, 1e-6);
   const fitH = (H - bottom - gap - 40 - topReserve) / Math.max(e.front.h + e.top.h, 1e-6);
   const scale = SCALES.find((s) => s <= Math.min(fitW, fitH)) ?? SCALES.at(-1);
@@ -50,12 +52,23 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
     right = at('right', left + front.w * scale + gap, bottom);
   }
   // 立體圖放右上角
-  const x0 = first ? front.x + front.w * scale + gap : right.x;
+  const x0 = first ? front.x + front.w * scale + gap : Math.max(right.x, top.x + top.w * scale + deep('top', 'right') + 6);
   const y0 = first ? front.y : top.y;
   const box = [x0, y0, W - 15, Math.max(y0 + 30, H - 18 - reserve)];
   const isoScale = Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
   const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, (box[1] + box[3] - e.iso.h * isoScale) / 2, isoScale);
   return { W, H, scale, views: { front, top, right, iso } };
+}
+
+/** 各視圖每一側自動尺寸最外層離輪廓多遠 (mm) */
+function dimDepth(dims) {
+  const out = {};
+  for (const d of dims.filter((x) => x.out)) {
+    const side = d.kind === 'h' ? (d.out < 0 ? 'bottom' : 'top') : (d.out < 0 ? 'left' : 'right');
+    out[d.view] ||= {};
+    out[d.view][side] = Math.max(out[d.view][side] || 0, Math.abs(d.out));
+  }
+  return out;
 }
 
 export const toPaper = (v, [u, w]) => [v.x + (u - v.lo[0]) * v.scale, v.y + (w - v.lo[1]) * v.scale];
@@ -81,6 +94,13 @@ function attach(geo, p, i, side) {
   return p;
 }
 
+/** 孔是否位在圓形外形的中心 (車削件):外圓直徑等於整個外形時,同心孔不需定位 */
+function centered(hole, features, bbox) {
+  const cross = VIEW_AXES[VIEW_OF_AXIS[hole.axis]];
+  return features.bosses.some((b) => b.axis === hole.axis
+    && cross.every((i) => Math.abs(b.start[i] - hole.start[i]) < 1e-3 && Math.abs(2 * b.radius - (bbox.max[i] - bbox.min[i])) < 1e-2));
+}
+
 /** 依特徵產生尺寸;id 盡量穩定,讓使用者的調整在改模型後仍然保留 */
 export function autoDims({ views, features, bbox }, { holeTable: useTable = false } = {}) {
   const dims = [];
@@ -102,7 +122,7 @@ export function autoDims({ views, features, bbox }, { holeTable: useTable = fals
   // 孔的定位尺寸:由左下角基準到孔中心
   for (const axis of ['z', 'y', 'x']) {
     const view = VIEW_OF_AXIS[axis];
-    const holes = useTable ? [] : features.holes.filter((h) => h.axis === axis);
+    const holes = useTable ? [] : features.holes.filter((h) => h.axis === axis && !centered(h, features, bbox));
     const [a, b] = VIEW_AXES[view];
     for (const [dirIndex, ai, kind, side] of [[0, a, 'h', 't'], [1, b, 'v', 'r']]) {
       const datum = bbox.min[ai];
@@ -335,7 +355,8 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
   const tableHeight = holes.length ? holeTableSize(holes.length, PAPERS[paper][1]).height + 2 : 0;
   const revisions = revisionRows(title.revisions);
-  const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0);
+  const depth = dimDepth(dims.filter((d) => !overrides[d.id]?.deleted));
+  const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth);
   const prims = [];
   for (const [name, v] of Object.entries(L.views)) {
     for (const [list, layer] of [[views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
@@ -442,7 +463,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const cutName = section && { y: 'front', x: 'right', z: 'top' }[section.axis];
   for (const [name, v] of Object.entries(L.views)) {
     // 下排視圖的名稱在下方,上排在頂端
-    let y = v.y < H / 2 && name !== 'iso' ? v.y - 21 : H - 15;
+    let y = v.y < H / 2 && name !== 'iso' ? v.y - Math.max(21, (depth[name]?.bottom || 0) + 7) : H - 15;
     if (angle === 'first' && (name === 'front' || name === 'right')) y = H - 15;
     // 有版次表時,左上角的名稱往下讓
     if (revisions.length && name !== 'iso' && y === H - 15) y = Math.min(y, H - 14 - (revisions.length + 1) * 5.5);

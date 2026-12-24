@@ -78,14 +78,18 @@ $('#batch').addEventListener('change', async () => {
   $('#batch').value = '';
   if (!files.length) return;
   // 另開一個背景核心,不影響目前畫面上的圖
-  const temp = new Worker(new URL('../worker.js', import.meta.url), { type: 'module' });
+  let temp = null;
+  // 單一檔案超過 3 分鐘就跳過,換新的核心處理下一個
   const ask = (args) => new Promise((resolve, reject) => {
+    temp ||= new Worker(new URL('../worker.js', import.meta.url), { type: 'module' });
+    const timer = setTimeout(() => { temp.terminate(); temp = null; reject(new Error('超過 3 分鐘,零件太複雜 (例如真實螺紋)')); }, 180000);
+    const settle = (fn, value) => { clearTimeout(timer); fn(value); };
     temp.onmessage = ({ data }) => {
       if (data.progress !== undefined) return;
-      if (data.error) reject(new Error(data.error));
-      else resolve(data.result);
+      if (data.error) settle(reject, new Error(data.error));
+      else settle(resolve, data.result);
     };
-    temp.onerror = () => reject(new Error('CAD 核心載入失敗'));
+    temp.onerror = () => settle(reject, new Error('CAD 核心載入失敗'));
     temp.postMessage({ id: 1, cmd: 'load', ...args });
   });
   const out = [];
@@ -108,7 +112,7 @@ $('#batch').addEventListener('change', async () => {
       failed.push(`${file.name}: ${e.message}`);
     }
   }
-  temp.terminate();
+  temp?.terminate();
   if (failed.length) out.push({ name: '失敗清單.txt', text: failed.join('\n') });
   download(zip(out), '2dcad-batch.zip', 'application/zip');
   status(`批次完成:${files.length - failed.length} 個成功${failed.length ? `,${failed.length} 個失敗` : ''}`, failed.length > 0);
