@@ -4,12 +4,16 @@ import { $, el } from './dom.js';
 import { commit } from './session.js';
 import { exportParts } from './export.js';
 import { AXES, fmt } from '../drawing.js';
-import { numberInput, addStep, holeOp, moveOps } from './dim-panel.js';
+import { lengthInput, addStep, holeOp, moveOps } from './dim-panel.js';
+import { num } from '../units.js';
 import { addAux } from './interact.js';
 import { viewer } from './render.js';
 
+const len = (mm) => num(mm, { ...app.state.dimStyle, decimals: app.state.dimStyle.unit === 'inch' ? 4 : 2 });
+
 export function renderModelPanel() {
   const { bbox, features, warnings } = app.snap;
+  const { unit } = app.state.dimStyle;
   const panel = $('#modelPanel');
   panel.replaceChildren();
   for (const w of new Set(warnings)) panel.append(el('p', { className: 'warn', textContent: w }));
@@ -33,22 +37,22 @@ export function renderModelPanel() {
     return;
   }
 
-  panel.append(el('h3', { textContent: '外形尺寸' }));
+  panel.append(el('h3', { textContent: `外形尺寸 (${unit})` }));
   AXES.forEach((axis, i) => {
     const size = bbox.max[i] - bbox.min[i];
-    panel.append(el('label', {}, ['長 X', '寬 Y', '高 Z'][i], numberInput(size, (v) => addStep([{ type: 'stretch', axis, from: bbox.min[i], to: bbox.max[i], delta: v - size }]), { id: `size-${axis}` })));
+    panel.append(el('label', {}, ['長 X', '寬 Y', '高 Z'][i], lengthInput(size, (v) => addStep([{ type: 'stretch', axis, from: bbox.min[i], to: bbox.max[i], delta: v - size }]), { id: `size-${axis}` })));
   });
 
   const corners = [['fillet', '圓角 R', features.fillets.filter((f) => f.editable), 'radius', 'newRadius'], ['chamfer', '倒角 C', features.chamfers, 'size', 'newSize']];
   for (const [type, name, list, key, newKey] of corners) {
     const groups = new Map();
     for (const f of list) {
-      const id = `${f.axis} 向 ${fmt(f[key])}`;
+      const id = `${f.axis} 向 ${len(f[key])}`;
       groups.set(id, [...(groups.get(id) || []), f]);
     }
     for (const [id, g] of groups) {
       panel.append(el('label', {}, `${name} (${g.length} 處, ${id.split(' ')[0].toUpperCase()} 向)`,
-        numberInput(g[0][key], (v) => v >= 0 && addStep(g.map((f) => ({ type, point: f.point, [key]: f[key], [newKey]: v }))), { id: `${type}-${g[0].axis}`, min: 0 })));
+        lengthInput(g[0][key], (v) => v >= 0 && addStep(g.map((f) => ({ type, point: f.point, [key]: f[key], [newKey]: v }))), { id: `${type}-${g[0].axis}`, min: 0 })));
     }
   }
 
@@ -80,19 +84,19 @@ export function renderModelPanel() {
   panel.append(el('label', { title: '太小的特徵自動圈選放大,相關尺寸移到放大圖' }, '自動局部放大', zoom));
   if (app.state.section && !app.state.section.parts) {
     const i = AXES.indexOf(app.state.section.axis);
-    panel.append(el('label', {}, '剖切位置', numberInput(app.state.section.at - bbox.min[i], (v) => commit((s) => { s.section.at = bbox.min[i] + v; }), { id: 'sectionAt' })));
+    panel.append(el('label', {}, '剖切位置', lengthInput(app.state.section.at - bbox.min[i], (v) => commit((s) => { s.section.at = bbox.min[i] + v; }), { id: 'sectionAt' })));
   }
 
   if (features.inclined.length) {
     panel.append(el('h3', { textContent: `斜面輔助視圖 (${features.inclined.length})` }));
     features.inclined.forEach((face, i) => {
-      const button = el('button', { textContent: `斜面 ${i + 1}:${fmt(face.w)}×${fmt(face.h)},${fmt(face.tilt)}°`, className: 'aux', disabled: app.state.notes.some((n) => n.type === 'aux' && n.key === face.key) });
+      const button = el('button', { textContent: `斜面 ${i + 1}:${len(face.w)}×${len(face.h)},${fmt(face.tilt)}°`, className: 'aux', disabled: app.state.notes.some((n) => n.type === 'aux' && n.key === face.key) });
       button.onclick = () => addAux(face);
       panel.append(button);
     });
   }
 
-  panel.append(el('h3', { textContent: `孔 (${features.holes.length})` }));
+  panel.append(el('h3', { textContent: `孔 (${features.holes.length},單位 ${unit})` }));
   features.holes.forEach((h, n) => {
     const box = el('div', { className: 'hole' });
     box.addEventListener('pointerenter', () => viewer.highlight(h));
@@ -101,13 +105,13 @@ export function renderModelPanel() {
     if (!h.editable) box.append(el('p', { className: 'note', textContent: '此孔端面不是平面、與其他孔相交或為斜向,無法修改。' }));
     else {
       const grid = el('div', { className: 'grid' });
-      grid.append('直徑', numberInput(h.radius * 2, (v) => v > 0 && addStep([holeOp(h, { newRadius: v / 2 })]), { id: `hole${n}-d` }));
-      if (h.through) grid.append('深度', el('input', { value: fmt(h.depth), disabled: true }));
-      else grid.append('深度', numberInput(h.depth, (v) => v > 0 && addStep([holeOp(h, { newDepth: v })])));
+      grid.append('直徑', lengthInput(h.radius * 2, (v) => v > 0 && addStep([holeOp(h, { newRadius: v / 2 })]), { id: `hole${n}-d` }));
+      if (h.through) grid.append('深度', el('input', { value: len(h.depth), disabled: true }));
+      else grid.append('深度', lengthInput(h.depth, (v) => v > 0 && addStep([holeOp(h, { newDepth: v })])));
       AXES.forEach((axis, i) => {
         if (axis === h.axis) return;
         const at = h.start[i] - bbox.min[i];
-        grid.append(`位置 ${axis.toUpperCase()}`, numberInput(at, (v) => addStep(moveOps([h.id], axis, v - at)), { id: `hole${n}-${axis}` }));
+        grid.append(`位置 ${axis.toUpperCase()}`, lengthInput(at, (v) => addStep(moveOps([h.id], axis, v - at)), { id: `hole${n}-${axis}` }));
       });
       box.append(grid);
     }
@@ -132,7 +136,7 @@ function styleBox() {
   };
   choose('h', '字高', [2.5, 3.2, 3.5, 4, 5].map((v) => [v, `${v} mm`]));
   choose('decimals', '小數位', [0, 1, 2, 3, 4].map((v) => [v, `${v} 位`]));
-  choose('unit', '單位', [['mm', 'mm'], ['inch', 'inch']]);
+  toggle('style-asm', '組合圖只標外形與件號', style.asm, (v) => set('asm', v));
   toggle('style-pcd', '均佈孔標 PCD', style.pcd, (v) => set('pcd', v));
   toggle('style-sym', '對稱件由中心標註', style.sym, (v) => set('sym', v));
   toggle('fastMode', '快速模式 (近似線條)', app.state.fast, (v) => commit((s) => { s.fast = v; }));
@@ -171,7 +175,7 @@ function renderStepChooser(panel) {
       });
     });
     const n = features.holes.indexOf(h) + 1;
-    box.append(el('label', { className: 'check' }, check, `孔 ${n}:X ${fmt(h.start[0] - bbox.min[0])},Y ${fmt(h.start[1] - bbox.min[1])},⌀${fmt(h.radius * 2)}`));
+    box.append(el('label', { className: 'check' }, check, `孔 ${n}:X ${len(h.start[0] - bbox.min[0])},Y ${len(h.start[1] - bbox.min[1])},⌀${len(h.radius * 2)}`));
   });
   panel.append(box);
 }

@@ -1,6 +1,6 @@
 {
   "name": "2dcad",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "STEP to dimensioned 2D drawings, with direct 3D edits",
   "scripts": {
     "test": "node --test test/*.test.js",

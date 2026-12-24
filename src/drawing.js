@@ -120,7 +120,11 @@ function centered(hole, features, bbox) {
 }
 
 /** 依特徵產生尺寸;id 盡量穩定,讓使用者的調整在改模型後仍然保留 */
-export function autoDims({ views, features, bbox }, { holeTable: useTable = false, style = null } = {}) {
+export function autoDims({ views, features: all, bbox }, { holeTable: useTable = false, style = null } = {}) {
+  // 組合圖依慣例只標外形尺寸,零件用件號與零件表表示 (各零件的尺寸用「各零件出圖」)
+  const features = style?.asm && all.parts?.length > 1
+    ? { ...all, holes: [], bosses: [], fillets: [], chamfers: [], outlines: [], levels: { x: [], y: [], z: [] } }
+    : all;
   const dims = [];
   const ext = Object.fromEntries(['front', 'top', 'right'].map((k) => [k, extent(views[k])]));
   const stacks = {};
