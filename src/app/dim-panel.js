@@ -25,6 +25,11 @@ export function moveOps(ids, axis, delta) {
   return [...lines.values()].map((h) => holeOp(h, { move }));
 }
 export const addStep = (ops) => commit((s) => { if (ops.length) s.steps.push(ops); });
+/** 長度欄位:依目前單位顯示與輸入,傳給 onChange 的一律是 mm */
+export function lengthInput(mm, onChange, props) {
+  const style = app.state.dimStyle;
+  return numberInput(inUnit(mm, style), (v) => onChange(fromUnit(v, style)), props, style.unit === 'inch' ? 4 : 2);
+}
 /** 尺寸能否改模型;回傳 (新值) => ops */
 function editor(d) {
   if (d.link?.type === 'holedia') return (v) => d.link.ids.map((id) => holeOp(holeById(id), { newRadius: v / 2 }));
@@ -52,11 +57,12 @@ function editor(d) {
   const to = Math.max(d.p1[k], d.p2[k]);
   return (v) => [{ type: 'stretch', axis, from, to, delta: v - (to - from) }];
 }
-export const numberInput = (value, onChange, props = {}) => {
+export const numberInput = (value, onChange, props = {}, digits = 2) => {
+  const fmt = (n) => String(Number(n.toFixed(digits)) || 0);
   const input = el('input', { type: 'number', step: 'any', value: fmt(value), ...props });
   input.addEventListener('change', async () => {
     const v = Number(input.value);
-    if (input.value === '' || !Number.isFinite(v) || Math.abs(v - value) < 0.005) { input.value = fmt(value); return; }
+    if (input.value === '' || !Number.isFinite(v) || Math.abs(v - value) < 0.5 * 10 ** -digits) { input.value = fmt(value); return; }
     if (!(await onChange(v))) input.value = fmt(value);
   });
   return input;
@@ -72,12 +78,10 @@ export function renderDimPanel() {
   panel.append(panelHead(`尺寸 ${label(d, o)}`));
   const edit = app.snap.features.parts.length > 1 ? null : editor(d);
   if (edit) {
-    const style = app.state.dimStyle;
-    const apply = (shown) => {
-      const v = fromUnit(shown, style);
+    const apply = (v) => {
       return v > 0 || d.link?.type === 'holepos' || (v === 0 && ['fillet', 'chamfer'].includes(d.link?.type)) ? addStep(edit(v)) : false;
     };
-    panel.append(el('label', {}, `改 3D 模型 (${style.unit})`, numberInput(inUnit(valueOf(d), style), apply, { id: 'dimValue' })));
+    panel.append(el('label', {}, `改 3D 模型 (${app.state.dimStyle.unit})`, lengthInput(valueOf(d), apply, { id: 'dimValue' })));
     if (d.link?.type === 'holepos') panel.append(el('p', { className: 'note', textContent: '這是孔的位置:改數值會移動孔。' }));
   } else panel.append(el('p', { className: 'note', textContent: d.stale ? '模型已變更,此手動尺寸的位置可能不正確,建議刪除重標。' : '此尺寸只能改標註,不能改模型。' }));
   const field = (key, name, placeholder) => {

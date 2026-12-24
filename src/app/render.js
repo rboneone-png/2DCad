@@ -16,6 +16,7 @@ export function render() {
   renderModelPanel();
   $('#paper').value = app.state.paper;
   $('#angle').value = app.state.angle;
+  $('#unit').value = app.state.dimStyle.unit;
   $('#holeTable').checked = app.state.holeTable;
   $('#logoClear').hidden = !app.state.title.logo;
   $$('[data-title]').forEach((i) => { i.value = app.state.title[i.dataset.title] || ''; });

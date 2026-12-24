@@ -92,7 +92,7 @@ export async function load(text, name, saved, fast = Boolean(saved?.fast)) {
     // 舊版存的專案沒有自動剖面設定,維持原樣
     app.state = { ...blankState(), ...saved, ...(saved && saved.autoSection === undefined ? { autoSection: false } : {}), ...(saved && saved.autoDetail === undefined ? { autoDetail: false } : {}), fast };
     // 舊專案沒有樣式設定:不改變原有的標法
-    app.state.dimStyle = { ...DEFAULT_STYLE, ...(saved && !saved.dimStyle ? { pcd: false, sym: false } : saved?.dimStyle) };
+    app.state.dimStyle = { ...DEFAULT_STYLE, ...(saved && { asm: false }), ...(saved && !saved.dimStyle ? { pcd: false, sym: false } : saved?.dimStyle) };
     if (!saved) Object.assign(app.state.title, companyDefaults(), { name });
     app.undo = [];
     app.redo = [];
