@@ -1,4 +1,5 @@
 // CAD kernel: STEP 特徵辨識、直接修改、隱藏線投影 (OpenCascade via replicad)
+import { fastProject } from './fastview.js';
 import {
   getOC, importSTEP, makeBox, makeCylinder, basicFaceExtrusion,
   makeProjectedEdges, ProjectionCamera, measureVolume, Vector, makeCompound,
@@ -540,8 +541,9 @@ export function trimHidden(visible, hidden) {
   return out;
 }
 
-export function project(shape, name) {
+export function project(shape, name, fast = false) {
   const v = VIEWS[name];
+  if (fast) return fastProject(shape, v, name !== 'iso');
   const cam = new ProjectionCamera([0, 0, 0], v.dir, v.x);
   const { visible, hidden } = makeProjectedEdges(shape, cam, name !== 'iso');
   const clean = (edges) => edges.map(edge2d).filter((g) => length2d(g) > 1e-3);
@@ -553,7 +555,7 @@ export function project(shape, name) {
  * 剖視圖:切掉靠近觀察者的一半。section = { axis:'y'(前視) | 'x'(右視), at }
  * 階梯剖面另帶 parts = [{ to, at }, …]:橫向座標到 to 為止使用 at 這個剖切位置。
  */
-export function sectionView(shape, section) {
+export function sectionView(shape, section, fast = false) {
   const { axis } = section;
   const ai = AXES.indexOf(axis);
   const ui = axis === 'x' ? 1 : 0;
@@ -577,7 +579,7 @@ export function sectionView(shape, section) {
     else lo[ai] = s.at;
     half = half.cut(makeBox(lo, hi));
   }
-  const view = project(half, { y: 'front', x: 'right', z: 'top' }[axis]);
+  const view = project(half, { y: 'front', x: 'right', z: 'top' }[axis], fast);
   const [i, j] = { y: [0, 2], x: [1, 2], z: [0, 1] }[axis];
   const flat = (f, at) => {
     const bb = f.boundingBox.bounds;

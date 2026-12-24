@@ -3,6 +3,8 @@ import { textWidth, textBox, overlapArea, centerlines, threadArcs, notePrims, TH
 
 import { hatch, detailPrims, detailLetter, cutLine, bomRows, bomTable, balloons, BOM_ROW, holeRows, holeTableSize, holeTable, holeTags, sectionAt, revisionRows, revisionTable, auxPrims, auxLetter } from './views.js';
 import { fitText } from './fits.js';
+import { num } from './units.js';
+import { boltCircles, mirrored } from './patterns.js';
 import { autoDetails, movedDims } from './autodetail.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
@@ -118,7 +120,7 @@ function centered(hole, features, bbox) {
 }
 
 /** 依特徵產生尺寸;id 盡量穩定,讓使用者的調整在改模型後仍然保留 */
-export function autoDims({ views, features, bbox }, { holeTable: useTable = false } = {}) {
+export function autoDims({ views, features, bbox }, { holeTable: useTable = false, style = null } = {}) {
   const dims = [];
   const ext = Object.fromEntries(['front', 'top', 'right'].map((k) => [k, extent(views[k])]));
   const stacks = {};
@@ -126,22 +128,61 @@ export function autoDims({ views, features, bbox }, { holeTable: useTable = fals
     const i = kind === 'h' ? 0 : 1;
     const p1 = attach(views[view], from, i, side);
     // 孔的定位尺寸終點是孔中心,不需移動
-    const p2 = link?.type === 'holepos' ? to : attach(views[view], to, i, side);
+    const p2 = link?.type === 'holepos' || link?.type === 'holespan' ? to : attach(views[view], to, i, side);
     const e = ext[view];
     const edge = { b: e.lo[1], t: e.hi[1], l: e.lo[0], r: e.hi[0] }[side];
     const d = { id, view, kind, p1, p2, edge, out: 0, link };
     const span = [p1[i], p2[i]].sort((a, b) => a - b);
     (stacks[view + side] ||= { room: 0.15 * (e.hi[i] - e.lo[i]), sign: side === 'b' || side === 'l' ? -1 : 1, list: [] }).list.push({ d, span });
     dims.push(d);
+    return d;
   };
+
+  // 圓周均佈的孔:標節圓直徑,不逐一標 X、Y
+  const onCircle = new Set();
+  const circles = [];
+  if (style?.pcd && !useTable) {
+    for (const axis of ['z', 'y', 'x']) {
+      const view = VIEW_OF_AXIS[axis];
+      const cross = VIEW_AXES[view];
+      const same = features.holes.filter((h) => h.axis === axis);
+      for (const g of boltCircles(same, cross, [...features.holes, ...features.bosses].filter((f) => f.axis === axis))) {
+        g.holes.forEach((h) => onCircle.add(h.id));
+        circles.push({ ...g, view, axis, cross });
+      }
+    }
+  }
 
   // 孔的定位尺寸:由左下角基準到孔中心
   for (const axis of ['z', 'y', 'x']) {
     const view = VIEW_OF_AXIS[axis];
-    const holes = useTable ? [] : features.holes.filter((h) => h.axis === axis && !centered(h, features, bbox));
+    const all = useTable ? [] : features.holes.filter((h) => h.axis === axis && !centered(h, features, bbox));
+    const holes = all.filter((h) => !onCircle.has(h.id));
     const [a, b] = VIEW_AXES[view];
+    // 節圓圓心不在零件中心、也沒有同軸特徵時,要標它的位置
+    for (const g of circles.filter((x) => x.view === view && !x.coaxial)) {
+      if (g.cross.every((i, k) => Math.abs(g.c[k] - (bbox.min[i] + bbox.max[i]) / 2) < 1e-3)) continue;
+      const ids = g.holes.map((h) => h.id);
+      linear(`pcdx:${view}:${Math.min(...ids)}`, view, 'h', [bbox.min[a], ext[view].hi[1]], g.c, 't', { type: 'holepos', axis: AXES[a], ids, from: bbox.min[a], center: true });
+      linear(`pcdy:${view}:${Math.min(...ids)}`, view, 'v', [ext[view].hi[0], bbox.min[b]], g.c, 'r', { type: 'holepos', axis: AXES[b], ids, from: bbox.min[b], center: true });
+    }
     for (const [dirIndex, ai, kind, side] of [[0, a, 'h', 't'], [1, b, 'v', 'r']]) {
       const datum = bbox.min[ai];
+      const mid = (bbox.min[ai] + bbox.max[ai]) / 2;
+      // 左右 (上下) 對稱:以中心線為基準標孔距
+      const pairs = style?.sym ? mirrored(holes, ai, mid) : null;
+      if (pairs) {
+        const other = dirIndex === 0 ? b : a;
+        for (const pair of pairs) {
+          const ends = [pair.low, pair.high].map((g) => Math.max(...g.map((h) => h.start[other])));
+          const point = (v, o) => (dirIndex === 0 ? [v, o] : [o, v]);
+          const ids = [pair.low, pair.high].map((g) => g.map((h) => h.id));
+          const d = linear(`sym:${view}:${kind}:${Math.min(...ids.flat())}`, view, kind,
+            point(mid - pair.d / 2, ends[0]), point(mid + pair.d / 2, ends[1]), side, { type: 'holespan', axis: AXES[ai], low: ids[0], high: ids[1] });
+          d.mirror = { i: dirIndex, at: mid };
+        }
+        continue;
+      }
       for (const c of uniq(holes.map((h) => h.start[ai])).sort((m, n) => m - n)) {
         const group = holes.filter((h) => Math.abs(h.start[ai] - c) < 1e-3);
         const other = dirIndex === 0 ? b : a;
@@ -217,6 +258,10 @@ export function autoDims({ views, features, bbox }, { holeTable: useTable = fals
   const lead = (id, view, kind, c, r, extra) => dims.push({ id, view, kind, c, r, ...extra });
   const uv = (view, p) => VIEW_AXES[view].map((i) => p[i]);
   const groups = (list, keyOf) => Object.values(list.reduce((m, f) => { (m[keyOf(f)] ||= []).push(f); return m; }, {}));
+  for (const g of circles) {
+    const ids = g.holes.map((h) => h.id);
+    lead(`pcd:${g.view}:${Math.min(...ids)}`, g.view, 'dia', g.c, g.R, { pitch: true, note: '', angle: Math.PI / 4, link: { type: 'pcd', ids, c: g.c, cross: g.cross } });
+  }
   for (const g of groups(features.holes.filter((h) => h.axis && !useTable), (h) => [h.axis, h.radius, h.through || h.depth].join())) {
     const h = g[0];
     const view = VIEW_OF_AXIS[h.axis];
@@ -224,6 +269,8 @@ export function autoDims({ views, features, bbox }, { holeTable: useTable = fals
       count: g.length,
       centers: g.map((x) => uv(view, x.start)),
       note: h.through ? '' : ` DP${fmt(h.depth)}`,
+      depth: h.through ? undefined : h.depth,
+      even: circles.some((c) => g.every((x) => c.holes.includes(x))),
       link: { type: 'holedia', ids: g.map((x) => x.id) },
     });
   }
@@ -257,19 +304,51 @@ export function valueOf(d) {
 }
 
 export function label(d, o = {}) {
-  const sign = { dia: '⌀', r: 'R', note: 'C' }[d.kind] || '';
+  const s = d.style;
+  const sign = `${d.pitch ? 'PCD ' : ''}${{ dia: '⌀', r: 'R', note: 'C' }[d.kind] || ''}`;
   const count = d.count > 1 ? `${d.count}×` : '';
   const thread = o.thread && d.kind === 'dia' ? `${o.thread}×${THREAD_PITCH[o.thread]}` : null;
-  const body = o.text || thread || `${sign}${fmt(valueOf(d))}`;
-  const fit = o.fit && !thread && d.kind !== 'r' && d.kind !== 'note' ? ` ${fitText(o.fit, valueOf(d))}` : '';
-  return `${o.prefix ?? count}${body}${fit}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? d.note ?? ''}`;
+  const body = o.text || thread || `${sign}${num(valueOf(d), s)}`;
+  // 偏差值是 mm;英制圖面只標等級代號
+  const fit = o.fit && !thread && d.kind !== 'r' && d.kind !== 'note' ? ` ${s?.unit === 'inch' ? o.fit : fitText(o.fit, valueOf(d))}` : '';
+  const note = d.depth !== undefined ? ` DP${num(d.depth, s)}` : d.note;
+  const even = d.even ? ' 均佈' : '';
+  return `${o.prefix ?? count}${body}${fit}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? `${note ?? ''}${even}`}`;
 }
 
 const drag0 = (o) => Boolean(o.drag && (o.drag[0] || o.drag[1]));
 const isLinear = (d) => d.kind === 'h' || d.kind === 'v' || d.kind === 'aligned';
 
+/** 線段是否穿過矩形 (Liang-Barsky) */
+function crosses([a, b], [x0, y0, x1, y1]) {
+  let t0 = 0;
+  let t1 = 1;
+  const d = [b[0] - a[0], b[1] - a[1]];
+  for (const [p, q] of [[-d[0], a[0] - x0], [d[0], x1 - a[0]], [-d[1], a[1] - y0], [d[1], y1 - a[1]]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const t = q / p;
+    if (p < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+/** 圖元 → 線段,供引線避讓 */
+function segmentsOf(prims) {
+  return prims.flatMap((p) => {
+    if (p.type === 'line') return [[p.a, p.b]];
+    if (p.type === 'poly') return p.pts.slice(1).map((q, i) => [p.pts[i], q]);
+    if (p.type !== 'circle' && p.type !== 'arc') return [];
+    const a0 = p.type === 'arc' ? p.a0 : 0;
+    const sweep = p.type === 'arc' ? (p.a1 - p.a0 + 360) % 360 : 360;
+    const at = (i) => { const a = ((a0 + (sweep * i) / 24) * Math.PI) / 180; return [p.c[0] + p.r * Math.cos(a), p.c[1] + p.r * Math.sin(a)]; };
+    return Array.from({ length: 24 }, (_, i) => [at(i), at(i + 1)]);
+  });
+}
+
 /** 引線標註自動找不重疊的方向與長度 */
-function placeLeader(d, v, o, boxes, W, H) {
+function placeLeader(d, v, o, boxes, W, H, segments = []) {
   if (drag0(o)) return dimPrims(d, v, o);
   const base = d.angle ?? (d.kind === 'note' ? Math.PI / 4 : -Math.PI / 4);
   // 圓角與倒角的箭頭固定在特徵上,只能改長度
@@ -280,10 +359,16 @@ function placeLeader(d, v, o, boxes, W, H) {
     for (const turn of turns) {
       const prims = dimPrims(d, v, o, { angle: base + (turn * Math.PI) / 180, len });
       const box = textBox(prims.find((p) => p.type === 'text'));
-      let score = boxes.reduce((s, b) => s + overlapArea(box, b), 0);
+      // 文字壓到文字最嚴重,其次是壓到圖線;同樣乾淨時取較短的引線
+      const overlap = boxes.reduce((s, b) => s + overlapArea(box, b), 0);
+      let score = (overlap > 0 ? 200 + overlap : 0) + segments.filter((g) => crosses(g, box)).length * 3;
+      // 自己的引線也不能劃過別人的文字
+      const own = segmentsOf(prims.filter((p) => p.type === 'line'));
+      score += 100 * boxes.filter((b) => own.some((g) => crosses(g, b))).length;
       if (box[0] < 11 || box[1] < 11 || box[2] > W - 11 || box[3] > H - 11) score += 1000;
-      if (!best || score < best.score) best = { score, prims };
       if (score === 0) return prims;
+      score += len / 100;
+      if (!best || score < best.score) best = { score, prims };
     }
   }
   return best.prims;
@@ -294,7 +379,7 @@ function dimPrims(d, v, o, place = null) {
   const out = [];
   const [dx, dy] = o.drag || [0, 0];
   const text = label(d, o);
-  const H = 3.2;
+  const H = d.style?.h || 3.2;
   const tag = { dim: d.id, override: Boolean(o.text), stale: d.stale };
   const line = (a, b, extra) => out.push({ type: 'line', a, b, layer: 'DIM', ...tag, ...extra });
   const arrow = (tip, angle) => {
@@ -365,9 +450,9 @@ function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false }) {
-  const rows = bomRows(features?.parts, bom, names);
-  const holes = useTable && features && bbox ? holeRows(features.holes, bbox) : [];
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null }) {
+  const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
+  const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
   const tableHeight = holes.length ? holeTableSize(holes.length, PAPERS[paper][1]).height + 2 : 0;
   const revisions = revisionRows(title.revisions);
@@ -406,7 +491,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   if (section) prims.push(...cutLine(section, L.views.top, toPaper, L.views.front, depth));
 
   const { W, H } = L;
-  const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view]);
+  const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view]).map((d) => ({ ...d, style }));
   // 局部放大:自動產生的放大圖,會把圈內太小的尺寸搬過去
   const auto = autoDetail && !(features?.parts?.length > 1)
     ? autoDetails(visible, L, occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo }),
@@ -435,7 +520,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     const p = [Math.min(Math.max(n.p[0], 2), W - 8), Math.min(Math.max(n.p[1], 2), H - 6)];
     if (n.type === 'aux') {
       const face = features?.inclined?.find((f) => f.key === n.key);
-      if (face) put(auxPrims(n, p, face, L.scale, L.views, toPaper, auxLetter(notes, n.id), { note: n.id }));
+      if (face) put(auxPrims(n, p, face, L.scale, L.views, toPaper, auxLetter(notes, n.id), { note: n.id }, (v) => num(v, style)));
       continue;
     }
     const tip = n.tip && L.views[n.tip.view] ? toPaper(L.views[n.tip.view], n.tip.uv) : null;
@@ -443,10 +528,22 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   }
   // 孔編號先放,引線標註才會避開
   if (holes.length) put(holeTags(holes, L.views, toPaper));
+  // 節圓與對稱中心線
+  const mirrors = new Set();
+  for (const d of visible) {
+    const v = L.views[d.view];
+    if (d.pitch) prims.push({ type: 'circle', c: toPaper(v, d.c), r: d.r * v.scale, layer: 'CENTER', dim: d.id });
+    const key = d.mirror && `${d.view}:${d.mirror.i}`;
+    if (!key || mirrors.has(key)) continue;
+    mirrors.add(key);
+    const [x, y] = toPaper(v, d.mirror.i === 0 ? [d.mirror.at, v.lo[1]] : [v.lo[0], d.mirror.at]);
+    prims.push(d.mirror.i === 0 ? { type: 'line', a: [x, y - 3], b: [x, y + v.h * v.scale + 3], layer: 'CENTER' }
+      : { type: 'line', a: [x - 3, y], b: [x + v.w * v.scale + 3, y], layer: 'CENTER' });
+  }
   for (const d of visible.filter((x) => !isLinear(x) && !moved.has(x.id))) {
     const o = overrides[d.id] || {};
     const v = L.views[d.view];
-    put(placeLeader(d, v, o, boxes, W, H));
+    put(placeLeader(d, v, o, boxes, W, H, segmentsOf(prims)));
     if (o.thread) prims.push(...threadArcs(d, v, o.thread, toPaper, { dim: d.id }));
   }
 
@@ -463,7 +560,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       stacked[key] = (stacked[key] ?? -1) + 1;
       put(dimPrims({ ...d, edge: n.c[d.kind === 'h' ? 1 : 0] + sign * n.r, out: sign * (5 + 7 * stacked[key]) }, zoom, o));
     } else {
-      put(placeLeader(d, zoom, o, boxes, W, H));
+      put(placeLeader(d, zoom, o, boxes, W, H, segmentsOf(prims)));
       if (o.thread) prims.push(...threadArcs(d, zoom, o.thread, toPaper, { dim: d.id }));
     }
   }
@@ -486,7 +583,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   text([x + 4, 26.5], title.name || '-', 4);
   text([x + 2, 19], '材料', 2.5);
   text([x + 4, 12.5], title.material || '-', 3.5);
-  text([x + 82, 33], `比例 ${L.scale >= 1 ? `${fmt(L.scale)}:1` : `1:${fmt(1 / L.scale)}`}    單位 mm    ${paper}`, 3);
+  text([x + 82, 33], `比例 ${L.scale >= 1 ? `${fmt(L.scale)}:1` : `1:${fmt(1 / L.scale)}`}    單位 ${style?.unit || 'mm'}    ${paper}`, 3);
   text([x + 82, 27], angle === 'first' ? '第一角法' : '第三角法', 3);
   if (title.company || title.logo) {
     rect(x - 50, 10, x, 50);

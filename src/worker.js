@@ -32,26 +32,26 @@ ready.catch(() => {});
 let model;
 
 let names = [];
-const snapshot = (steps, section, explode, auto) => {
-  const snap = model.snapshot(steps, section, explode, auto);
+const snapshot = (steps, section, explode, auto, fast) => {
+  const snap = model.snapshot(steps, section, explode, auto, fast);
   const { shape } = model.current;
   return { ...snap, names, mesh: shape.mesh({ tolerance: 0.1, angularTolerance: 15 }), edges: shape.meshEdges({ tolerance: 0.1 }) };
 };
 
 const commands = {
-  async load({ text, steps, section, explode, auto }) {
+  async load({ text, steps, section, explode, auto, fast }) {
     const shape = text ? await loadStep(new Blob([text])) : samplePart();
     const source = text || await shape.blobSTEP().text();
     model = new Model(shape);
     const count = model.cache[0].features.parts.length;
     names = count > 1 ? stepNames(source, count) : [];
-    return { ...snapshot(steps || [], section, explode, auto), source };
+    return { ...snapshot(steps || [], section, explode, auto, fast), source };
   },
-  build: ({ steps, section, explode, auto }) => snapshot(steps, section, explode, auto),
+  build: ({ steps, section, explode, auto, fast }) => snapshot(steps, section, explode, auto, fast),
   // 組合件的單一零件另外出圖,不影響目前模型
-  part({ index, auto }) {
+  part({ index, auto, fast }) {
     const solid = model.current.shape.solids[index];
-    return new Model(solid.clone()).snapshot([], null, 0, auto);
+    return new Model(solid.clone()).snapshot([], null, 0, auto, fast);
   },
   step: async () => ({ text: await model.current.shape.blobSTEP().text() }),
 };

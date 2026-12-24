@@ -13,6 +13,8 @@ export function renderModelPanel() {
   const panel = $('#modelPanel');
   panel.replaceChildren();
   for (const w of new Set(warnings)) panel.append(el('p', { className: 'warn', textContent: w }));
+  if (app.snap.fast) panel.append(el('p', { className: 'warn', id: 'fastNote', textContent: '快速模式:線條是網格近似,圓弧以折線表示,且不自動剖面。' }));
+  panel.append(styleBox());
 
   if (app.drawn.rows.length) {
     panel.append(el('h3', { textContent: `零件表 (${features.parts.length} 件)` }), el('p', { className: 'note', textContent: '組合件只能檢視與標註,不能修改模型。' }));
@@ -112,6 +114,32 @@ export function renderModelPanel() {
     panel.append(box);
   });
 }
+/** 標註樣式:字高、小數位、單位、標法,以及快速模式 */
+function styleBox() {
+  const style = app.state.dimStyle;
+  const box = el('details', { id: 'styleBox', open: styleOpen }, el('summary', { textContent: '標註樣式' }));
+  box.addEventListener('toggle', () => { styleOpen = box.open; });
+  const set = (key, value) => commit((s) => { s.dimStyle = { ...s.dimStyle, [key]: value }; });
+  const choose = (key, name, options) => {
+    const n = el('select', { id: `style-${key}` }, ...options.map(([value, textContent]) => el('option', { value, textContent, selected: value === style[key] })));
+    n.addEventListener('change', () => set(key, typeof style[key] === 'number' ? Number(n.value) : n.value));
+    box.append(el('label', {}, name, n));
+  };
+  const toggle = (id, name, checked, change) => {
+    const n = el('input', { type: 'checkbox', id, checked });
+    n.addEventListener('change', () => change(n.checked));
+    box.append(el('label', {}, name, n));
+  };
+  choose('h', '字高', [2.5, 3.2, 3.5, 4, 5].map((v) => [v, `${v} mm`]));
+  choose('decimals', '小數位', [0, 1, 2, 3, 4].map((v) => [v, `${v} 位`]));
+  choose('unit', '單位', [['mm', 'mm'], ['inch', 'inch']]);
+  toggle('style-pcd', '均佈孔標 PCD', style.pcd, (v) => set('pcd', v));
+  toggle('style-sym', '對稱件由中心標註', style.sym, (v) => set('sym', v));
+  toggle('fastMode', '快速模式 (近似線條)', app.state.fast, (v) => commit((s) => { s.fast = v; }));
+  return box;
+}
+let styleOpen = false;
+
 /** 階梯剖面:勾選要通過的孔,剖切線依序經過它們 */
 function renderStepChooser(panel) {
   const { axis } = app.state.section;

@@ -8,7 +8,7 @@ import { $ } from './dom.js';
 
 // ---- 圖面 ----
 function currentDims() {
-  const auto = autoDims(app.snap, { holeTable: app.state.holeTable });
+  const auto = autoDims(app.snap, { holeTable: app.state.holeTable, style: app.state.dimStyle });
   // 手動尺寸的端點必須仍落在圖形上,否則以橘色提醒
   const manual = app.state.manual.map((m) => {
     const data = dataOf(m.view);
@@ -37,7 +37,7 @@ export function ownNote(s, id) {
 }
 export function renderSheet() {
   app.dims = currentDims();
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail });
+  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle });
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));

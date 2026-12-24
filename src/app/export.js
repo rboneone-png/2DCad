@@ -51,13 +51,13 @@ export async function exportParts() {
   try {
     for (const [i, row] of app.drawn.rows.entries()) {
       status(`零件出圖 ${i + 1}/${app.drawn.rows.length}…`);
-      const res = await call('part', { index: app.snap.features.parts.indexOf(row.part), auto: app.state.autoSection });
+      const res = await call('part', { index: app.snap.features.parts.indexOf(row.part), auto: app.state.autoSection, fast: app.state.fast });
       const safe = row.name.replace(/[\\/:*?"<>|]/g, '_');
       let name = `${row.no}-${safe}`;
       for (let k = 2; used.has(name); k++) name = `${row.no}-${safe}-${k}`;
       used.add(name);
       const s = sheet({
-        views: res.views, dims: autoDims(res, { holeTable: app.state.holeTable }), overrides: {}, features: res.features, bbox: res.bbox, section: res.section,
+        views: res.views, dims: autoDims(res, { holeTable: app.state.holeTable, style: app.state.dimStyle }), style: app.state.dimStyle, overrides: {}, features: res.features, bbox: res.bbox, section: res.section,
         paper: app.state.paper, angle: app.state.angle, holeTable: app.state.holeTable, title: { ...app.state.title, name: row.name, material: app.state.bom[row.key]?.material || app.state.title.material }, autoDetail: app.state.autoDetail,
       });
       sheets.push(s);
@@ -102,9 +102,15 @@ $('#batch').addEventListener('change', async () => {
     for (let k = 2; used.has(name); k++) name = `${file.name.replace(/\.(step|stp)$/i, '')}-${k}`;
     used.add(name);
     try {
-      const res = await ask({ text: await file.text(), auto: settings.autoSection });
+      const text = await file.text();
+      // 精確投影超時的零件改用快速模式再試一次
+      const res = await ask({ text, auto: settings.autoSection }).catch((e) => {
+        if (!/超過/.test(e.message)) throw e;
+        status(`批次處理 ${i + 1}/${files.length}(改用快速模式)…`);
+        return ask({ text, fast: true });
+      });
       const s = sheet({
-        views: res.views, dims: autoDims(res, { holeTable: settings.holeTable }), overrides: {}, features: res.features, bbox: res.bbox, names: res.names, section: res.section,
+        views: res.views, dims: autoDims(res, { holeTable: settings.holeTable, style: settings.dimStyle }), style: settings.dimStyle, overrides: {}, features: res.features, bbox: res.bbox, names: res.names, section: res.section,
         paper: settings.paper, angle: settings.angle, holeTable: settings.holeTable, title: { ...settings.title, ...companyDefaults(), name }, autoDetail: settings.autoDetail,
       });
       out.push(...await exportFiles(s, name));

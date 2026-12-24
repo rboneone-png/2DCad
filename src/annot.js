@@ -4,6 +4,8 @@ const VIEW_AXES = { front: [0, 2], top: [0, 1], right: [1, 2] };
 const NORMAL = { front: 'y', top: 'z', right: 'x' };
 
 export const THREAD_PITCH = { M2: 0.4, 'M2.5': 0.45, M3: 0.5, M4: 0.7, M5: 0.8, M6: 1, M8: 1.25, M10: 1.5, M12: 1.75, M16: 2, M20: 2.5, M24: 3 };
+// 粗牙螺紋的攻牙底孔直徑
+export const TAP_DRILL = { M3: 2.5, M4: 3.3, M5: 4.2, M6: 5, M8: 6.8, M10: 8.5, M12: 10.2, M16: 14, M20: 17.5, M24: 21 };
 export const GDT_SYMBOLS = { straight: '真直度', flat: '平面度', round: '真圓度', perp: '垂直度', parallel: '平行度', position: '位置度', concentric: '同心度' };
 
 export const textWidth = (s, h) => [...s].reduce((w, c) => w + (c.charCodeAt(0) > 255 && c !== '⌀' ? 1 : 0.62) * h, 0);
