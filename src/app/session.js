@@ -22,12 +22,12 @@ export async function commit(change) {
   return true;
 }
 async function apply(next) {
-  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode]);
+  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode, s.autoSection]);
   if (geometry(next) === geometry(app.state)) return true;
   app.busy = true;
   status('計算中…');
   try {
-    app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode });
+    app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode, auto: next.autoSection });
     viewer.show(app.snap);
     status('完成');
     return true;
@@ -81,11 +81,12 @@ export async function load(text, name, saved) {
   }, 1000);
   $('#cancel').onclick = () => { cancelled = true; restart(); };
   try {
-    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode });
+    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode, auto: saved ? saved.autoSection === true : true });
     app.snap = res;
     app.source = res.source;
     app.fileName = name;
-    app.state = { ...blankState(), ...saved };
+    // 舊版存的專案沒有自動剖面設定,維持原樣
+    app.state = { ...blankState(), ...saved, ...(saved && saved.autoSection === undefined ? { autoSection: false } : {}) };
     if (!saved) Object.assign(app.state.title, companyDefaults(), { name });
     app.undo = [];
     app.redo = [];
@@ -104,7 +105,7 @@ export async function load(text, name, saved) {
       status('已取消,正在恢復原本的圖…');
       $('#cancel').hidden = true;
       clearInterval(timer);
-      await call('load', { text: app.source, steps: app.state.steps, section: app.state.section, explode: app.state.explode });
+      await call('load', { text: app.source, steps: app.state.steps, section: app.state.section, explode: app.state.explode, auto: app.state.autoSection });
       status('已取消,保留原本的圖');
     }
   } finally {

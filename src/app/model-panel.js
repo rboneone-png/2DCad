@@ -51,10 +51,10 @@ export function renderModelPanel() {
   }
 
   // 剖視圖
-  const section = el('select', { id: 'section' }, ...[['', '不剖切'], ['y', '前視圖剖面'], ['x', '右視圖剖面'], ['z', '上視圖剖面']].map(([value, textContent]) => el('option', { value, textContent, selected: value === (app.state.section?.axis || '') })));
+  const section = el('select', { id: 'section' }, ...[['auto', '自動'], ['', '不剖切'], ['y', '前視圖剖面'], ['x', '右視圖剖面'], ['z', '上視圖剖面']].map(([value, textContent]) => el('option', { value, textContent, selected: value === (app.state.section?.axis || (app.state.autoSection ? 'auto' : '')) })));
   section.addEventListener('change', () => {
     const axis = section.value;
-    if (!axis) { commit((s) => { s.section = null; }); return; }
+    if (!axis || axis === 'auto') { commit((s) => { s.section = null; s.autoSection = axis === 'auto'; }); return; }
     const i = AXES.indexOf(axis);
     // 預設通過第一個軸向與剖面平行的孔,否則取中間
     const center = (bbox.min[i] + bbox.max[i]) / 2;
@@ -63,6 +63,11 @@ export function renderModelPanel() {
     commit((s) => { s.section = { axis, at }; });
   });
   panel.append(el('h3', { textContent: '剖視圖' }), section);
+  if (!app.state.section && app.state.autoSection) {
+    const axis = app.snap.section?.axis;
+    const text = axis ? `目前自動使用${{ y: '前視圖', x: '右視圖', z: '上視圖' }[axis]}${app.snap.section.parts ? '階梯' : ''}剖面` : '這個零件不需要剖面';
+    panel.append(el('p', { className: 'note', id: 'autoNote', textContent: text }));
+  }
   if (app.state.section && app.state.section.axis !== 'z') renderStepChooser(panel);
   if (app.state.section && !app.state.section.parts) {
     const i = AXES.indexOf(app.state.section.axis);

@@ -165,7 +165,7 @@ export function features(shape) {
       const flatAxis = axisIndex(n);
       if (flatAxis >= 0) {
         levels[AXES[flatAxis]].add(r4(p[flatAxis]));
-        addOutlines(outlines, face, flatAxis);
+        addOutlines(outlines, face, flatAxis, n);
       } else slanted.push({ face, n, p });
       const zero = n.findIndex((v) => Math.abs(v) < 1e-6);
       if (zero < 0) continue;
@@ -229,11 +229,12 @@ export function features(shape) {
   // 倒角已另外標註,其餘斜面提供輔助視圖
   const isChamfer = (p) => chamfers.some((c) => c.point.every((v, i) => Math.abs(v - p[i]) < 1e-3));
   const inclined = slanted.filter((f) => !isChamfer(f.p)).map(auxFace).filter(Boolean);
-  return { holes, bosses, fillets, chamfers, levels: sorted, parts, outlines: [...outlines.values()], inclined };
+  const shapes = [...outlines.values()].map(({ probe, ends, ...o }) => ({ ...o, blind: ends === 1 && !inside(shape, probe) }));
+  return { holes, bosses, fillets, chamfers, levels: sorted, parts, outlines: shapes, inclined };
 }
 
 /** 平面上非圓形的內框線 = 口袋、長槽、方孔或方形凸台 */
-function addOutlines(map, face, axis) {
+function addOutlines(map, face, axis, normal) {
   for (const wire of face.innerWires()) {
     const types = wire.edges.map((e) => e.geomType);
     const lines = types.filter((t) => t === 'LINE').length;
@@ -244,7 +245,11 @@ function addOutlines(map, face, axis) {
     if (Math.min(...size) < 0.05) continue;
     const slot = lines === 2 && types.includes('CIRCLE') && Math.abs(size[0] - size[1]) > 1e-3;
     // 同一輪廓在兩端各出現一次 (貫穿),只留一個
-    map.set([axis, min[a], min[b], max[a], max[b]].join(), { axis: AXES[axis], min, max, slot });
+    const key = [axis, min[a], min[b], max[a], max[b]].join();
+    const prev = map.get(key);
+    // 開口往面的內側探一點:沒有材料表示是凹陷 (否則是凸台)
+    const center = min.map((v, i) => (v + max[i]) / 2);
+    map.set(key, { axis: AXES[axis], min, max, slot, probe: add(center, normal, -0.05), ends: (prev?.ends || 0) + 1 });
   }
 }
 
@@ -576,7 +581,8 @@ export function sectionView(shape, section) {
   const [i, j] = { y: [0, 2], x: [1, 2], z: [0, 1] }[axis];
   const flat = (f, at) => {
     const bb = f.boundingBox.bounds;
-    return Math.abs(bb[0][ai] - at) < 1e-3 && Math.abs(bb[1][ai] - at) < 1e-3;
+    // 匯入檔的公差會讓面的邊界框略大
+    return Math.abs(bb[0][ai] - at) < 0.01 && Math.abs(bb[1][ai] - at) < 0.01;
   };
   const cut = half.faces
     .filter((f) => f.geomType === 'PLANE' && spans.some((s) => flat(f, s.at)))

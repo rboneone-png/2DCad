@@ -387,7 +387,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       prims.push(...all.filter((p) => !within(p)), ...inside.filter(within));
     }
   }
-  if (section) prims.push(...cutLine(section, L.views.top, toPaper, L.views.front));
+  if (section) prims.push(...cutLine(section, L.views.top, toPaper, L.views.front, depth));
 
   const { W, H } = L;
   const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view]);
