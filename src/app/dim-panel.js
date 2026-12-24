@@ -3,7 +3,8 @@ import { app } from './state.js';
 import { AXES, valueOf, VIEW_AXES, fmt, label } from '../drawing.js';
 import { commit } from './session.js';
 import { el, $ } from './dom.js';
-import { THREAD_PITCH, GDT_SYMBOLS } from '../annot.js';
+import { THREAD_PITCH, TAP_DRILL, GDT_SYMBOLS } from '../annot.js';
+import { inUnit, fromUnit } from '../units.js';
 import { FITS } from '../fits.js';
 import { render } from './render.js';
 import { findNote, ownNote } from './sheet-view.js';
@@ -31,6 +32,18 @@ function editor(d) {
   if (d.link?.type === 'chamfer') return (v) => d.link.points.map((point) => ({ type: 'chamfer', point, size: d.link.size, newSize: v }));
   if (d.link?.type === 'outline') return null; // 口袋/長槽尺寸只標註
   if (d.link?.type === 'holepos') return (v) => moveOps(d.link.ids, d.link.axis, v - valueOf(d));
+  // 對稱孔距:兩側各移一半
+  if (d.link?.type === 'holespan') {
+    return (v) => [...moveOps(d.link.low, d.link.axis, (valueOf(d) - v) / 2), ...moveOps(d.link.high, d.link.axis, (v - valueOf(d)) / 2)];
+  }
+  // 節圓直徑:各孔沿半徑方向移動
+  if (d.link?.type === 'pcd') {
+    return (v) => d.link.ids.map(holeById).map((h) => {
+      const move = [0, 0, 0];
+      d.link.cross.forEach((i, k) => { move[i] = (h.start[i] - d.link.c[k]) * (v / valueOf(d) - 1); });
+      return holeOp(h, { move });
+    });
+  }
   if (d.kind !== 'h' && d.kind !== 'v') return null;
   if (d.stale) return null;
   const k = d.kind === 'h' ? 0 : 1;
@@ -59,7 +72,12 @@ export function renderDimPanel() {
   panel.append(panelHead(`尺寸 ${label(d, o)}`));
   const edit = app.snap.features.parts.length > 1 ? null : editor(d);
   if (edit) {
-    panel.append(el('label', {}, '改 3D 模型', numberInput(valueOf(d), (v) => (v > 0 || d.link?.type === 'holepos' || (v === 0 && ['fillet', 'chamfer'].includes(d.link?.type)) ? addStep(edit(v)) : false), { id: 'dimValue' })));
+    const style = app.state.dimStyle;
+    const apply = (shown) => {
+      const v = fromUnit(shown, style);
+      return v > 0 || d.link?.type === 'holepos' || (v === 0 && ['fillet', 'chamfer'].includes(d.link?.type)) ? addStep(edit(v)) : false;
+    };
+    panel.append(el('label', {}, `改 3D 模型 (${style.unit})`, numberInput(inUnit(valueOf(d), style), apply, { id: 'dimValue' })));
     if (d.link?.type === 'holepos') panel.append(el('p', { className: 'note', textContent: '這是孔的位置:改數值會移動孔。' }));
   } else panel.append(el('p', { className: 'note', textContent: d.stale ? '模型已變更,此手動尺寸的位置可能不正確,建議刪除重標。' : '此尺寸只能改標註,不能改模型。' }));
   const field = (key, name, placeholder) => {
@@ -79,6 +97,13 @@ export function renderDimPanel() {
       if (!thread.value) delete s.overrides[d.id].thread;
     }));
     panel.append(el('label', {}, '螺紋', thread));
+    // 孔徑剛好是攻牙底孔時提示
+    const match = d.link?.type === 'holedia' && !o.thread && Object.entries(TAP_DRILL).find(([, drill]) => Math.abs(drill - valueOf(d)) < 0.06);
+    if (match) {
+      const apply = el('button', { textContent: `改標 ${match[0]}`, id: 'useThread', onpointerdown: keepFocus });
+      apply.onclick = () => commit((s) => { s.overrides[d.id] = { ...s.overrides[d.id], thread: match[0] }; });
+      panel.append(el('p', { className: 'note', id: 'tapHint', textContent: `⌀${fmt(valueOf(d))} 是 ${match[0]} 的攻牙底孔。` }), apply);
+    }
   }
   if (d.kind !== 'r' && d.kind !== 'note') {
     const fit = el('select', {}, el('option', { value: '', textContent: '無' }), ...FITS.map((f) => el('option', { value: f, textContent: f, selected: o.fit === f })));

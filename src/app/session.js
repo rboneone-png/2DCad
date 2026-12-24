@@ -3,6 +3,7 @@ import { app, blankState } from './state.js';
 import { render, viewer } from './render.js';
 import { status, $ } from './dom.js';
 import { call, restart } from './client.js';
+import { DEFAULT_STYLE } from '../units.js';
 import { companyDefaults } from './title.js';
 import { gestures } from './interact.js';
 
@@ -22,12 +23,12 @@ export async function commit(change) {
   return true;
 }
 async function apply(next) {
-  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode, s.autoSection]);
+  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode, s.autoSection, s.fast]);
   if (geometry(next) === geometry(app.state)) return true;
   app.busy = true;
   status('計算中…');
   try {
-    app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode, auto: next.autoSection });
+    app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode, auto: next.autoSection, fast: next.fast });
     viewer.show(app.snap);
     status('完成');
     return true;
@@ -66,27 +67,32 @@ function autosave(changed = true) {
 window.addEventListener('beforeunload', (e) => {
   if (app.dirty) { e.preventDefault(); e.returnValue = ''; }
 });
-export async function load(text, name, saved) {
+export async function load(text, name, saved, fast = Boolean(saved?.fast)) {
   if (app.busy) return;
   app.busy = true;
   status('讀取中…');
   // 久了顯示經過時間與取消鈕 (真實螺紋等複雜曲面可能要好幾分鐘)
   const began = Date.now();
   let cancelled = false;
+  let retry = false;
   const timer = setInterval(() => {
     const seconds = Math.round((Date.now() - began) / 1000);
     if (seconds < 8) return;
     status(`讀取中… ${seconds} 秒 (零件較複雜)`);
     $('#cancel').hidden = false;
+    $('#fast').hidden = fast;
   }, 1000);
   $('#cancel').onclick = () => { cancelled = true; restart(); };
+  $('#fast').onclick = () => { cancelled = true; retry = true; restart(); };
   try {
-    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode, auto: saved ? saved.autoSection === true : true });
+    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode, auto: saved ? saved.autoSection === true : true, fast });
     app.snap = res;
     app.source = res.source;
     app.fileName = name;
     // 舊版存的專案沒有自動剖面設定,維持原樣
-    app.state = { ...blankState(), ...saved, ...(saved && saved.autoSection === undefined ? { autoSection: false } : {}), ...(saved && saved.autoDetail === undefined ? { autoDetail: false } : {}) };
+    app.state = { ...blankState(), ...saved, ...(saved && saved.autoSection === undefined ? { autoSection: false } : {}), ...(saved && saved.autoDetail === undefined ? { autoDetail: false } : {}), fast };
+    // 舊專案沒有樣式設定:不改變原有的標法
+    app.state.dimStyle = { ...DEFAULT_STYLE, ...(saved && !saved.dimStyle ? { pcd: false, sym: false } : saved?.dimStyle) };
     if (!saved) Object.assign(app.state.title, companyDefaults(), { name });
     app.undo = [];
     app.redo = [];
@@ -105,12 +111,16 @@ export async function load(text, name, saved) {
       status('已取消,正在恢復原本的圖…');
       $('#cancel').hidden = true;
       clearInterval(timer);
-      await call('load', { text: app.source, steps: app.state.steps, section: app.state.section, explode: app.state.explode, auto: app.state.autoSection });
-      status('已取消,保留原本的圖');
+      if (!retry) {
+        await call('load', { text: app.source, steps: app.state.steps, section: app.state.section, explode: app.state.explode, auto: app.state.autoSection, fast: app.state.fast });
+        status('已取消,保留原本的圖');
+      }
     }
   } finally {
     clearInterval(timer);
     $('#cancel').hidden = true;
+    $('#fast').hidden = true;
     app.busy = false;
   }
+  if (retry) await load(text, name, saved, true);
 }

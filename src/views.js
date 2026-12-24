@@ -138,7 +138,7 @@ const VIEW_AXES = { top: [0, 1], front: [0, 2], right: [1, 2] };
 const num = (v) => String(Math.round(v * 100) / 100 || 0);
 
 /** 依直徑與深度分組編號 A1, A2, B1… 座標以零件左下角為基準 */
-export function holeRows(holes, bbox) {
+export function holeRows(holes, bbox, f = num) {
   const groups = new Map();
   for (const h of holes.filter((x) => x.axis)) {
     const key = [h.axis, h.radius, h.through ? 'T' : h.depth].join();
@@ -150,8 +150,8 @@ export function holeRows(holes, bbox) {
     const letter = String.fromCharCode(65 + (g % 26));
     return {
       tag: `${letter}${i + 1}`, view, hole: h,
-      x: num(h.start[a] - bbox.min[a]), y: num(h.start[b] - bbox.min[b]),
-      dia: `⌀${num(h.radius * 2)}`, depth: h.through ? '通' : num(h.depth),
+      x: f(h.start[a] - bbox.min[a]), y: f(h.start[b] - bbox.min[b]),
+      dia: `⌀${f(h.radius * 2)}`, depth: h.through ? '通' : f(h.depth),
     };
   }));
 }
@@ -208,16 +208,17 @@ export function holeTags(list, views, toPaper) {
 
 // ---- 組合件 ----
 /** 尺寸、體積與面數都相同的視為同一種零件 */
-export function bomRows(parts, names = {}, fileNames = []) {
+export function bomRows(parts, names = {}, fileNames = [], f = num) {
   if (!parts || parts.length < 2) return [];
   const rows = [];
   for (const [index, part] of parts.entries()) {
     const size = part.max.map((v, i) => v - part.min[i]);
     const dims = [...size].sort((a, b) => b - a).map((v) => Math.round(v * 100) / 100);
+    const shown = [...size].sort((a, b) => b - a).map(f).join('×');
     const key = [...dims, Math.round(part.volume), part.faces].join('_');
     const row = rows.find((r) => r.key === key);
     if (row) row.qty++;
-    else rows.push({ key, qty: 1, size: dims.join('×'), part, fileName: fileNames[index] });
+    else rows.push({ key, qty: 1, size: shown, part, fileName: fileNames[index] });
   }
   return rows.map((r, i) => ({ ...r, no: i + 1, name: names[r.key]?.name || r.fileName || `零件 ${i + 1}`, material: names[r.key]?.material || '' }));
 }
@@ -297,10 +298,10 @@ export const auxLetter = (notes, id) => String.fromCharCode(80 + notes.filter((n
 const ARROW_VIEW = { x: ['right', 1, 2], y: ['front', 0, 2], z: ['top', 0, 1] };
 
 /** n = { key, p (紙面中心) };face 來自 features.inclined */
-export function auxPrims(n, p, face, scale, views, toPaper, letter, tag) {
+export function auxPrims(n, p, face, scale, views, toPaper, letter, tag, f) {
   const out = [];
   const at = (q) => [p[0] + (q[0] - face.w / 2) * scale, p[1] + (q[1] - face.h / 2) * scale];
-  const fmt = (v) => String(Math.round(v * 100) / 100 || 0);
+  const fmt = f || num;
   const line = (a, b, layer) => out.push({ type: 'line', a, b, layer, ...tag });
   const text = (q, t, h = 3.2, anchor = 'middle', rot = 0) => out.push({ type: 'text', p: q, text: t, h, anchor, rot, layer: 'DIM', ...tag });
   for (const path of face.paths) for (let i = 1; i < path.length; i++) line(at(path[i - 1]), at(path[i]), 'OUTLINE');

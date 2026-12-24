@@ -66,13 +66,13 @@ export class Model {
     return cur;
   }
 
-  snapshot(steps, section = null, factor = 0, auto = false) {
+  snapshot(steps, section = null, factor = 0, auto = false, fast = false) {
     const { shape, features: f, warnings } = this.build(steps);
-    const views = Object.fromEntries(Object.keys(VIEWS).map((v) => [v, project(shape, v)]));
-    const place = (sec) => { views[{ y: 'front', x: 'right', z: 'top' }[sec.axis]] = sectionView(shape, sec); };
+    const views = Object.fromEntries(Object.keys(VIEWS).map((v) => [v, project(shape, v, fast)]));
+    const place = (sec) => { views[{ y: 'front', x: 'right', z: 'top' }[sec.axis]] = sectionView(shape, sec, fast); };
     let used = section;
     if (section) place(section);
-    else if (auto) {
+    else if (auto && !fast) { // 快速模式不自動剖 (切割複雜曲面也很慢)
       used = autoSection(f, bbox(shape));
       // 自動剖面算不出來時退回一般視圖,不讓整張圖失敗
       if (used) try { place(used); } catch { used = null; }
@@ -80,9 +80,9 @@ export class Model {
     let feats = f;
     if (factor > 0 && f.parts.length > 1) {
       const e = explode(shape, factor);
-      views.iso = project(e.shape, 'iso');
+      views.iso = project(e.shape, 'iso', fast);
       feats = { ...f, parts: f.parts.map((p, i) => ({ ...p, offset: e.offsets[i] })) };
     }
-    return { views, features: feats, bbox: bbox(shape), warnings, section: used };
+    return { views, features: feats, bbox: bbox(shape), warnings, section: used, fast };
   }
 }
