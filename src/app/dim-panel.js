@@ -42,6 +42,19 @@ function editor(d) {
     return (v) => [...moveOps(d.link.low, d.link.axis, (valueOf(d) - v) / 2), ...moveOps(d.link.high, d.link.axis, (v - valueOf(d)) / 2)];
   }
   // 節圓直徑:各孔沿半徑方向移動
+  if (d.link?.type === 'pcdang') {
+    // 起始角度:整組孔繞節圓中心旋轉
+    return (v) => {
+      const t = ((v - valueOf(d)) * Math.PI) / 180;
+      return d.link.ids.map(holeById).map((h) => {
+        const [x, y] = d.link.cross.map((i, k) => h.start[i] - d.link.c[k]);
+        const move = [0, 0, 0];
+        move[d.link.cross[0]] = x * Math.cos(t) - y * Math.sin(t) - x;
+        move[d.link.cross[1]] = x * Math.sin(t) + y * Math.cos(t) - y;
+        return holeOp(h, { move });
+      });
+    };
+  }
   if (d.link?.type === 'pcd') {
     return (v) => d.link.ids.map(holeById).map((h) => {
       const move = [0, 0, 0];
@@ -81,7 +94,8 @@ export function renderDimPanel() {
     const apply = (v) => {
       return v > 0 || d.link?.type === 'holepos' || (v === 0 && ['fillet', 'chamfer'].includes(d.link?.type)) ? addStep(edit(v)) : false;
     };
-    panel.append(el('label', {}, `改 3D 模型 (${app.state.dimStyle.unit})`, lengthInput(valueOf(d), apply, { id: 'dimValue' })));
+    const angle = d.kind === 'ang';
+    panel.append(el('label', {}, `改 3D 模型 (${angle ? '度' : app.state.dimStyle.unit})`, (angle ? numberInput : lengthInput)(valueOf(d), apply, { id: 'dimValue' })));
     if (d.link?.type === 'holepos') panel.append(el('p', { className: 'note', textContent: '這是孔的位置:改數值會移動孔。' }));
   } else panel.append(el('p', { className: 'note', textContent: d.stale ? '模型已變更,此手動尺寸的位置可能不正確,建議刪除重標。' : '此尺寸只能改標註,不能改模型。' }));
   const field = (key, name, placeholder) => {
@@ -109,7 +123,7 @@ export function renderDimPanel() {
       panel.append(el('p', { className: 'note', id: 'tapHint', textContent: `⌀${fmt(valueOf(d))} 是 ${match[0]} 的攻牙底孔。` }), apply);
     }
   }
-  if (d.kind !== 'r' && d.kind !== 'note') {
+  if (d.kind !== 'r' && d.kind !== 'note' && d.kind !== 'ang') {
     const fit = el('select', {}, el('option', { value: '', textContent: '無' }), ...FITS.map((f) => el('option', { value: f, textContent: f, selected: o.fit === f })));
     fit.id = 'fitClass';
     fit.addEventListener('change', () => commit((s) => {

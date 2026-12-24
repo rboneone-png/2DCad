@@ -4,7 +4,8 @@ import { textWidth, textBox, overlapArea, centerlines, threadArcs, notePrims, TH
 import { hatch, detailPrims, detailLetter, cutLine, bomRows, bomTable, balloons, BOM_ROW, holeRows, holeTableSize, holeTable, holeTags, sectionAt, revisionRows, revisionTable, auxPrims, auxLetter } from './views.js';
 import { fitText } from './fits.js';
 import { num } from './units.js';
-import { boltCircles, mirrored } from './patterns.js';
+import { boltCircles, mirrored, startAngle } from './patterns.js';
+import { toleranceClass, toleranceTable, TOL_WIDTH, TOL_HEIGHT } from './tolerance.js';
 import { autoDetails, movedDims } from './autodetail.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
@@ -75,7 +76,7 @@ function dimDepth(dims) {
 }
 
 /** 版面上已有東西的矩形,自動放大圖要避開 */
-function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo }) {
+function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo, extra }) {
   const { W, H } = L;
   const out = Object.entries(L.views).map(([name, v]) => {
     const pad = (side) => (name === 'iso' ? 3 : (depth[name]?.[side] || 0) + 12);
@@ -85,6 +86,7 @@ function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo }) 
   out.push([W - (logo ? 200 : 150) - 10, 10, W - 10, 50]); // 標題欄
   if (bomHeight || tableHeight) out.push([W - 150, H - 16 - bomHeight - tableHeight, W - 10, H - 10]);
   if (revisions.length) out.push([10, H - 16 - (revisions.length + 1) * 5.5, 150, H - 10]);
+  if (extra) out.push(extra);
   for (const n of notes) if (n.p) out.push([n.p[0] - 20, n.p[1] - 20, n.p[0] + 20, n.p[1] + 20]);
   return out;
 }
@@ -265,6 +267,9 @@ export function autoDims({ views, features: all, bbox }, { holeTable: useTable =
   for (const g of circles) {
     const ids = g.holes.map((h) => h.id);
     lead(`pcd:${g.view}:${Math.min(...ids)}`, g.view, 'dia', g.c, g.R, { pitch: true, note: '', angle: Math.PI / 4, link: { type: 'pcd', ids, c: g.c, cross: g.cross } });
+    // 沒有孔落在水平或垂直方向時,標第一孔的起始角度
+    const a = startAngle(g);
+    if (a !== null) lead(`ang:${g.view}:${Math.min(...ids)}`, g.view, 'ang', g.c, g.R, { a, note: '', link: { type: 'pcdang', ids, c: g.c, cross: g.cross } });
   }
   for (const g of groups(features.holes.filter((h) => h.axis && !useTable), (h) => [h.axis, h.radius, h.through || h.depth].join())) {
     const h = g[0];
@@ -302,6 +307,7 @@ export function valueOf(d) {
   if (d.kind === 'dia') return d.r * 2;
   if (d.kind === 'r') return d.r;
   if (d.kind === 'note') return d.size;
+  if (d.kind === 'ang') return d.a;
   const dx = d.p2[0] - d.p1[0];
   const dy = d.p2[1] - d.p1[1];
   return d.kind === 'h' ? Math.abs(dx) : d.kind === 'v' ? Math.abs(dy) : Math.hypot(dx, dy);
@@ -309,6 +315,7 @@ export function valueOf(d) {
 
 export function label(d, o = {}) {
   const s = d.style;
+  if (d.kind === 'ang') return `${o.prefix ?? ''}${o.text || `${Number(d.a.toFixed(2))}°`}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? ''}`;
   const sign = `${d.pitch ? 'PCD ' : ''}${{ dia: '⌀', r: 'R', note: 'C' }[d.kind] || ''}`;
   const count = d.count > 1 ? `${d.count}×` : '';
   const thread = o.thread && d.kind === 'dia' ? `${o.thread}×${THREAD_PITCH[o.thread]}` : null;
@@ -433,6 +440,25 @@ function dimPrims(d, v, o, place = null) {
     return out;
   }
 
+  if (d.kind === 'ang') {
+    // 角度尺寸:由水平中心線到第一孔
+    const o0 = toPaper(v, d.c);
+    const R = d.r * v.scale + 7;
+    const t = (d.a * Math.PI) / 180;
+    const at = (a, r) => [o0[0] + r * Math.cos(a), o0[1] + r * Math.sin(a)];
+    line(o0, at(0, R + 2));
+    line(o0, at(t, R + 2));
+    const steps = Math.max(4, Math.ceil(d.a / 5));
+    for (let i = 0; i < steps; i++) line(at((t * i) / steps, R), at((t * (i + 1)) / steps, R));
+    const head = Math.min(2.8 / R, t / 3);
+    const toward = (from, to) => Math.atan2(to[1] - from[1], to[0] - from[0]);
+    arrow(at(0, R), toward(at(0, R), at(head, R)));
+    arrow(at(t, R), toward(at(t, R), at(t - head, R)));
+    const mid = at(t / 2, R + 2.5);
+    put([mid[0] + dx, mid[1] + dy], 'start');
+    return out;
+  }
+
   const c = toPaper(v, d.c);
   const r = d.r * v.scale;
   const angle = place?.angle ?? d.angle ?? (d.kind === 'note' ? Math.PI / 4 : -Math.PI / 4);
@@ -463,8 +489,9 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const depth = dimDepth(dims.filter((d) => !overrides[d.id]?.deleted));
   const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth);
   const prims = [];
+  const noHidden = style?.hideAsm && features?.parts?.length > 1;
   for (const [name, v] of Object.entries(L.views)) {
-    for (const [list, layer] of [[views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
+    for (const [list, layer] of [[noHidden ? [] : views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
       for (const g of list) {
         if (g.t === 'circle') prims.push({ type: 'circle', c: toPaper(v, g.c), r: g.r * v.scale, layer });
         else if (g.t === 'arc') prims.push({ type: 'arc', c: toPaper(v, g.c), r: g.r * v.scale, a0: g.a0, a1: g.a1, layer });
@@ -497,8 +524,12 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const { W, H } = L;
   const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view]).map((d) => ({ ...d, style }));
   // 局部放大:自動產生的放大圖,會把圈內太小的尺寸搬過去
+  // 一般公差表:標題欄左邊放得下就放左邊,否則放在標題欄上方
+  const tol = style?.tolTable ? toleranceClass(title.tolerance) : null;
+  const beside = L.W - 150 - (title.company || title.logo ? 50 : 0) - TOL_WIDTH - 3;
+  const tolAt = !tol ? null : beside >= 11 ? [beside, 10] : [L.W - 10 - TOL_WIDTH, 52];
   const auto = autoDetail && !(features?.parts?.length > 1)
-    ? autoDetails(visible, L, occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo }),
+    ? autoDetails(visible, L, occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo, extra: tolAt && [tolAt[0], tolAt[1], tolAt[0] + TOL_WIDTH, tolAt[1] + TOL_HEIGHT] }),
       (id) => overrides[id]?.deleted || notes.some((n) => n.id === id))
     : [];
   const details = [...notes.filter((n) => n.type === 'detail'), ...auto];
@@ -573,6 +604,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   if (holes.length) prims.push(...holeTable(holes, W, H - 10 - bomHeight, H));
 
   if (revisions.length) prims.push(...revisionTable(revisions, H));
+  if (tolAt) prims.push(...toleranceTable(tol, ...tolAt));
 
   // 圖框與標題欄
   const line = (a, b) => prims.push({ type: 'line', a, b, layer: 'FRAME' });

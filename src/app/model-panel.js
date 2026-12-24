@@ -137,6 +137,8 @@ function styleBox() {
   choose('h', '字高', [2.5, 3.2, 3.5, 4, 5].map((v) => [v, `${v} mm`]));
   choose('decimals', '小數位', [0, 1, 2, 3, 4].map((v) => [v, `${v} 位`]));
   toggle('style-asm', '組合圖只標外形與件號', style.asm, (v) => set('asm', v));
+  toggle('style-hideAsm', '組合圖不畫虛線', style.hideAsm, (v) => set('hideAsm', v));
+  toggle('style-tol', '附 ISO 2768 公差表', style.tolTable, (v) => set('tolTable', v));
   toggle('style-pcd', '均佈孔標 PCD', style.pcd, (v) => set('pcd', v));
   toggle('style-sym', '對稱件由中心標註', style.sym, (v) => set('sym', v));
   toggle('fastMode', '快速模式 (近似線條)', app.state.fast, (v) => commit((s) => { s.fast = v; }));

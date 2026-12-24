@@ -127,7 +127,7 @@ function fittedCylinder(face) {
 
 /** 辨識孔、圓柱凸台、圓角、倒角 */
 export function features(shape) {
-  const cyls = new Map();
+  const cyls = [];
   const chamfers = [];
   const levels = { x: new Set(), y: new Set(), z: new Set() };
   const outlines = new Map();
@@ -154,11 +154,13 @@ export function features(shape) {
       const t0 = Math.min(...ts);
       const t1 = Math.max(...ts);
       const flat = face.edges.every((e) => e.geomType === 'CIRCLE' || e.geomType === 'LINE');
-      const key = [internal, r4(c.radius), ...c.dir.map(r4), ...base.map(r4), r4(t0), r4(t1)].join(',');
-      const g = cyls.get(key) || { internal, radius: c.radius, dir: c.dir, base, t0, t1, span: 0, flat: true, mid: p };
+      // 同一圓柱的兩半用容差比對 (四捨五入成字串會在進位邊界分成兩組)
+      const near = (a, b) => Math.abs(a - b) < 1e-3;
+      let g = cyls.find((o) => o.internal === internal && near(o.radius, c.radius) && near(o.t0, t0) && near(o.t1, t1)
+        && o.dir.every((v, i) => near(v, c.dir[i]) && near(o.base[i], base[i])));
+      if (!g) cyls.push(g = { internal, radius: c.radius, dir: c.dir, base, t0, t1, span: 0, flat: true, mid: p });
       g.span += c.span;
       g.flat &&= flat;
-      cyls.set(key, g);
     } else if (face.geomType === 'PLANE') {
       const bb = face.boundingBox.bounds;
       const p = arr(face.center);
@@ -181,7 +183,7 @@ export function features(shape) {
 
   // simplify 不一定能合併被切開的圓柱面,把首尾相接的同一圓柱併回一段
   const merged = [];
-  for (const g of [...cyls.values()].sort((a, b) => a.t0 - b.t0)) {
+  for (const g of [...cyls].sort((a, b) => a.t0 - b.t0)) {
     const prev = merged.find((m) => m.internal === g.internal && Math.abs(m.radius - g.radius) < 1e-4
       && Math.abs(m.span - g.span) < 1e-3 && Math.abs(m.t1 - g.t0) < 1e-3
       && m.dir.every((v, i) => Math.abs(v - g.dir[i]) < 1e-6 && Math.abs(m.base[i] - g.base[i]) < 1e-3));
@@ -317,7 +319,8 @@ export function editHole(shape, op) {
   if (group.some((h) => !h.editable)) throw new Error('這個孔的端面不是平面、與其他孔相交,或軸向不平行座標軸,第一版無法修改');
 
   let filled = shape;
-  for (const h of group) filled = filled.fuse(makeCylinder(h.radius, h.depth, h.start, h.dir));
+  // 孔的座標經過四捨五入,補料略大一點才會和周圍完全融合,不留薄片面
+  for (const h of group) filled = filled.fuse(makeCylinder(h.radius + 0.001, h.depth, h.start, h.dir));
   filled = filled.simplify();
   if (shellCount(filled) > shellCount(shape)) throw new Error('孔底不是平底 (例如鑽頭尖角),第一版無法修改');
 
