@@ -86,7 +86,7 @@ export async function load(text, name, saved) {
     app.source = res.source;
     app.fileName = name;
     // 舊版存的專案沒有自動剖面設定,維持原樣
-    app.state = { ...blankState(), ...saved, ...(saved && saved.autoSection === undefined ? { autoSection: false } : {}) };
+    app.state = { ...blankState(), ...saved, ...(saved && saved.autoSection === undefined ? { autoSection: false } : {}), ...(saved && saved.autoDetail === undefined ? { autoDetail: false } : {}) };
     if (!saved) Object.assign(app.state.title, companyDefaults(), { name });
     app.undo = [];
     app.redo = [];

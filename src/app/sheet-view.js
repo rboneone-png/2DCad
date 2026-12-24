@@ -27,9 +27,17 @@ export function dataOf(name) {
   if (!snapCache.has(view)) snapCache.set(view, snapData(view));
   return snapCache.get(view);
 }
+/** 依 id 找註解;自動局部放大在使用者動它之前只存在於圖面上 */
+export const findNote = (id) => app.state.notes.find((n) => n.id === id) || app.drawn?.details.find((n) => n.id === id);
+/** 修改註解前先把自動產生的那一個存進狀態 */
+export function ownNote(s, id) {
+  let note = s.notes.find((n) => n.id === id);
+  if (!note) s.notes.push(note = structuredClone(findNote(id)));
+  return note;
+}
 export function renderSheet() {
   app.dims = currentDims();
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title });
+  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail });
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));

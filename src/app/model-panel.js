@@ -69,6 +69,13 @@ export function renderModelPanel() {
     panel.append(el('p', { className: 'note', id: 'autoNote', textContent: text }));
   }
   if (app.state.section && app.state.section.axis !== 'z') renderStepChooser(panel);
+  const zoom = el('input', { type: 'checkbox', id: 'autoDetail', checked: app.state.autoDetail });
+  zoom.addEventListener('change', () => commit((s) => {
+    s.autoDetail = zoom.checked;
+    // 重新開啟時,之前刪掉的放大圖也一併回來
+    if (zoom.checked) for (const id of Object.keys(s.overrides)) if (id.startsWith('auto:')) delete s.overrides[id];
+  }));
+  panel.append(el('label', { title: '太小的特徵自動圈選放大,相關尺寸移到放大圖' }, '自動局部放大', zoom));
   if (app.state.section && !app.state.section.parts) {
     const i = AXES.indexOf(app.state.section.axis);
     panel.append(el('label', {}, '剖切位置', numberInput(app.state.section.at - bbox.min[i], (v) => commit((s) => { s.section.at = bbox.min[i] + v; }), { id: 'sectionAt' })));

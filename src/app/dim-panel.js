@@ -6,6 +6,7 @@ import { el, $ } from './dom.js';
 import { THREAD_PITCH, GDT_SYMBOLS } from '../annot.js';
 import { FITS } from '../fits.js';
 import { render } from './render.js';
+import { findNote, ownNote } from './sheet-view.js';
 import { detailLetter, auxLetter } from '../views.js';
 
 // ---- 修改模型 ----
@@ -50,7 +51,7 @@ export const numberInput = (value, onChange, props = {}) => {
 export function renderDimPanel() {
   const panel = $('#dimPanel');
   panel.replaceChildren();
-  const note = app.state.notes.find((n) => n.id === app.selected);
+  const note = findNote(app.selected);
   if (note) { renderNotePanel(panel, note); return; }
   const d = app.dims.find((x) => x.id === app.selected);
   if (!d || app.state.overrides[d.id]?.deleted) return;
@@ -108,7 +109,7 @@ function panelHead(title) {
 }
 const NOTE_NAMES = { text: '文字', leader: '引線註解', rough: '表面粗糙度', gdt: '幾何公差', datum: '基準' };
 function renderNotePanel(panel, note) {
-  const set = (change) => commit((s) => change(s.notes.find((n) => n.id === note.id), s));
+  const set = (change) => commit((s) => change(ownNote(s, note.id), s));
   const type = note.type || 'text';
   const input = (key, id, props = {}) => {
     const n = el('input', { id, value: note[key] ?? '', ...props });
@@ -124,7 +125,7 @@ function renderNotePanel(panel, note) {
     const radius = el('input', { id: 'detailR', type: 'number', min: 1, step: 'any', value: fmt(note.r) });
     radius.addEventListener('change', () => set((x) => { if (Number(radius.value) > 0) x.r = Number(radius.value); }));
     panel.append(
-      panelHead(`局部放大 ${detailLetter(app.state.notes, note.id)}`),
+      panelHead(`局部放大 ${detailLetter(app.drawn.details, note.id)}`),
       el('label', {}, '圈選半徑', radius),
       el('label', {}, '放大倍率', choose('k', 'detailK', [2, 3, 4, 5, 8, 10].map((v) => [v, `${v} 倍`]))),
       el('p', { className: 'note', textContent: '拖曳放大圖可移動位置。' }),
@@ -161,7 +162,11 @@ export function remove() {
   if (!id) return;
   app.selected = null;
   commit((s) => {
-    if (s.notes.some((n) => n.id === id)) s.notes = s.notes.filter((n) => n.id !== id);
+    if (id.startsWith('auto:')) {
+      // 記下來,之後不再自動產生
+      s.notes = s.notes.filter((n) => n.id !== id);
+      s.overrides[id] = { deleted: true };
+    } else if (s.notes.some((n) => n.id === id)) s.notes = s.notes.filter((n) => n.id !== id);
     else if (s.manual.some((m) => m.id === id)) {
       s.manual = s.manual.filter((m) => m.id !== id);
       delete s.overrides[id];
