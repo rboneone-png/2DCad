@@ -48,7 +48,7 @@ function toSegments(g) {
 export const detailLetter = (notes, id) => String.fromCharCode(66 + notes.filter((n) => n.type === 'detail').findIndex((n) => n.id === id));
 
 /** 局部放大:n = { view, c, r (模型單位), k (倍率), p (紙面圓心) } */
-export function detailPrims(n, p, geo, v, toPaper, letter, tag) {
+export function detailPrims(n, p, geo, v, toPaper, letter, tag, below = 0) {
   const out = [];
   const scale = v.scale * n.k;
   const map = (q) => [p[0] + (q[0] - n.c[0]) * scale, p[1] + (q[1] - n.c[1]) * scale];
@@ -67,7 +67,7 @@ export function detailPrims(n, p, geo, v, toPaper, letter, tag) {
   out.push({ type: 'text', p: [src[0] + rs * 0.75, src[1] + rs * 0.75], text: letter, h: 4, anchor: 'start', rot: 0, layer: 'TEXT', ...tag });
   out.push({ type: 'circle', c: p, r: n.r * scale, layer: 'DIM', ...tag });
   const ratio = scale >= 1 ? `${Math.round(scale * 100) / 100}:1` : `1:${Math.round(100 / scale) / 100}`;
-  out.push({ type: 'text', p: [p[0], p[1] - n.r * scale - 5], text: `詳圖 ${letter} (${ratio})`, h: 3.5, anchor: 'middle', rot: 0, layer: 'TEXT', ...tag });
+  out.push({ type: 'text', p: [p[0], p[1] - n.r * scale - 5 - below], text: `詳圖 ${letter} (${ratio})`, h: 3.5, anchor: 'middle', rot: 0, layer: 'TEXT', ...tag });
   return out;
 }
 
@@ -79,11 +79,11 @@ export function sectionAt(section, u) {
 /** 在上視圖畫剖切線 A-A (階梯剖面為折線) */
 export function cutLine(section, top, toPaper, frontView, depth = {}) {
   // 剖切箭頭畫在尺寸外側;中心線只畫過視圖本身,不穿過尺寸數字
-  const reach = (view, side) => Math.max(18, (depth[view]?.[side] || 0) + 6);
+  const reach = (view, side) => Math.max(18, (depth[view]?.[side] || 0) + 10);
   if (section.axis === 'z') {
     // 水平剖切畫在前視圖上,箭頭向下看
     const y = toPaper(frontView, [frontView.lo[0], section.at])[1];
-    const from = frontView.x - reach('front', 'left');
+    const from = Math.max(17, frontView.x - reach('front', 'left'));
     const to = frontView.x + frontView.w * frontView.scale + reach('front', 'right');
     const list = [{ type: 'line', a: [frontView.x - 3, y], b: [frontView.x + frontView.w * frontView.scale + 3, y], layer: 'CENTER' }];
     for (const [x, d] of [[from, 1], [to, -1]]) {
@@ -99,7 +99,7 @@ export function cutLine(section, top, toPaper, frontView, depth = {}) {
   const P = (s, t) => (front ? [s, t] : [t, s]);
   const sOf = (u) => (front ? toPaper(top, [u, top.lo[1]])[0] : toPaper(top, [top.lo[0], u])[1]);
   const tOf = (at) => (front ? toPaper(top, [top.lo[0], at])[1] : toPaper(top, [at, top.lo[1]])[0]);
-  const from = (front ? top.x : top.y) - reach('top', front ? 'left' : 'bottom');
+  const from = Math.max(17, (front ? top.x : top.y) - reach('top', front ? 'left' : 'bottom')); // 不超出圖框
   const to = (front ? top.x + top.w * top.scale : top.y + top.h * top.scale) + reach('top', front ? 'right' : 'top');
   const parts = section.parts || [{ to: Infinity, at: section.at }];
   const near = (front ? top.x : top.y) - 3;

@@ -58,7 +58,7 @@ export async function exportParts() {
       used.add(name);
       const s = sheet({
         views: res.views, dims: autoDims(res, { holeTable: app.state.holeTable }), overrides: {}, features: res.features, bbox: res.bbox, section: res.section,
-        paper: app.state.paper, angle: app.state.angle, holeTable: app.state.holeTable, title: { ...app.state.title, name: row.name, material: app.state.bom[row.key]?.material || app.state.title.material },
+        paper: app.state.paper, angle: app.state.angle, holeTable: app.state.holeTable, title: { ...app.state.title, name: row.name, material: app.state.bom[row.key]?.material || app.state.title.material }, autoDetail: app.state.autoDetail,
       });
       sheets.push(s);
       out.push(...await exportFiles(s, name));
@@ -105,7 +105,7 @@ $('#batch').addEventListener('change', async () => {
       const res = await ask({ text: await file.text(), auto: settings.autoSection });
       const s = sheet({
         views: res.views, dims: autoDims(res, { holeTable: settings.holeTable }), overrides: {}, features: res.features, bbox: res.bbox, names: res.names, section: res.section,
-        paper: settings.paper, angle: settings.angle, holeTable: settings.holeTable, title: { ...settings.title, ...companyDefaults(), name },
+        paper: settings.paper, angle: settings.angle, holeTable: settings.holeTable, title: { ...settings.title, ...companyDefaults(), name }, autoDetail: settings.autoDetail,
       });
       out.push(...await exportFiles(s, name));
     } catch (e) {

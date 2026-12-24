@@ -1,7 +1,7 @@
 // 鎖點、標註、拖曳與手勢
 import { app } from './state.js';
 import { findCurve, findSnap, SNAP_NAMES } from '../snap.js';
-import { dataOf, renderSheet } from './sheet-view.js';
+import { dataOf, renderSheet, findNote, ownNote } from './sheet-view.js';
 import { $, status, $$ } from './dom.js';
 import { toPaper, valueOf } from '../drawing.js';
 import { svgEl } from '../svg.js';
@@ -208,7 +208,7 @@ function dragNote(e, id) {
   const ctm = $('#sheet svg').getScreenCTM().inverse();
   const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm);
   const start = point(e);
-  const note = app.state.notes.find((n) => n.id === id);
+  const note = findNote(id);
   let to = null;
   app.selected = id;
   return {
@@ -218,12 +218,12 @@ function dragNote(e, id) {
       if (!to && Math.hypot(...d) < 0.8) return;
       to = [note.p[0] + d[0], note.p[1] + d[1]];
       const keep = app.state.notes;
-      app.state.notes = keep.map((n) => (n.id === id ? { ...n, p: to } : n));
+      app.state.notes = [...keep.filter((n) => n.id !== id), { ...note, p: to }];
       renderSheet();
       app.state.notes = keep;
     },
     end() {
-      if (to) commit((s) => { s.notes.find((n) => n.id === id).p = to; }).then(render);
+      if (to) commit((s) => { ownNote(s, id).p = to; }).then(render);
       else render();
     },
     cancel() { to = null; render(); },

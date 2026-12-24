@@ -1,5 +1,5 @@
 // 各模組共用的目前狀態
-export const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], section: null, autoSection: true, bom: {}, paper: 'A3', angle: 'third', holeTable: false, explode: 0, title: { date: new Date().toLocaleDateString('sv') } });
+export const blankState = () => ({ steps: [], overrides: {}, manual: [], notes: [], section: null, autoSection: true, autoDetail: true, bom: {}, paper: 'A3', angle: 'third', holeTable: false, explode: 0, title: { date: new Date().toLocaleDateString('sv') } });
 
 export const app = {
   state: blankState(),

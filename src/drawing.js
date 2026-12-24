@@ -3,6 +3,7 @@ import { textWidth, textBox, overlapArea, centerlines, threadArcs, notePrims, TH
 
 import { hatch, detailPrims, detailLetter, cutLine, bomRows, bomTable, balloons, BOM_ROW, holeRows, holeTableSize, holeTable, holeTags, sectionAt, revisionRows, revisionTable, auxPrims, auxLetter } from './views.js';
 import { fitText } from './fits.js';
+import { autoDetails, movedDims } from './autodetail.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -68,6 +69,21 @@ function dimDepth(dims) {
     out[d.view] ||= {};
     out[d.view][side] = Math.max(out[d.view][side] || 0, Math.abs(d.out));
   }
+  return out;
+}
+
+/** 版面上已有東西的矩形,自動放大圖要避開 */
+function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo }) {
+  const { W, H } = L;
+  const out = Object.entries(L.views).map(([name, v]) => {
+    const pad = (side) => (name === 'iso' ? 3 : (depth[name]?.[side] || 0) + 12);
+    const label = name === 'iso' ? 3 : Math.max(26, pad('bottom'));
+    return [v.x - pad('left'), v.y - label, v.x + v.w * v.scale + pad('right'), v.y + v.h * v.scale + pad('top')];
+  });
+  out.push([W - (logo ? 200 : 150) - 10, 10, W - 10, 50]); // 標題欄
+  if (bomHeight || tableHeight) out.push([W - 150, H - 16 - bomHeight - tableHeight, W - 10, H - 10]);
+  if (revisions.length) out.push([10, H - 16 - (revisions.length + 1) * 5.5, 150, H - 10]);
+  for (const n of notes) if (n.p) out.push([n.p[0] - 20, n.p[1] - 20, n.p[0] + 20, n.p[1] + 20]);
   return out;
 }
 
@@ -349,7 +365,7 @@ function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [] }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false }) {
   const rows = bomRows(features?.parts, bom, names);
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
@@ -391,20 +407,31 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
 
   const { W, H } = L;
   const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view]);
+  // 局部放大:自動產生的放大圖,會把圈內太小的尺寸搬過去
+  const auto = autoDetail && !(features?.parts?.length > 1)
+    ? autoDetails(visible, L, occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo }),
+      (id) => overrides[id]?.deleted || notes.some((n) => n.id === id))
+    : [];
+  const details = [...notes.filter((n) => n.type === 'detail'), ...auto];
+  const moved = new Map();
+  for (const n of details) if (n.auto && L.views[n.view]) for (const d of movedDims(n, visible, L.scale)) if (!moved.has(d.id)) moved.set(d.id, n);
   const boxes = [];
   const put = (list) => {
     prims.push(...list);
     for (const p of list) if (p.type === 'text') boxes.push(textBox(p));
   };
   // 線性尺寸位置固定,先放;註解次之;引線標註最後找空位
-  for (const d of visible.filter(isLinear)) put(dimPrims(d, L.views[d.view], overrides[d.id] || {}));
+  for (const d of visible.filter((x) => isLinear(x) && !moved.has(x.id))) put(dimPrims(d, L.views[d.view], overrides[d.id] || {}));
   // 使用者註解 (座標為紙面 mm);換紙張時限制在圖紙內
-  for (const n of notes) {
-    if (n.type === 'detail') {
-      const v = L.views[n.view];
-      if (v) prims.push(...detailPrims(n, n.p, views[n.view], v, toPaper, detailLetter(notes, n.id), { note: n.id }));
-      continue;
+  for (const n of details) {
+    const v = L.views[n.view];
+    if (v) {
+      // 名稱放在搬過來的尺寸下面
+      const under = visible.filter((d) => moved.get(d.id) === n && d.kind === 'h' && d.out < 0).length;
+      put(detailPrims(n, n.p, views[n.view], v, toPaper, detailLetter(details, n.id), { note: n.id }, under ? under * 7 + 2 : 0));
     }
+  }
+  for (const n of notes.filter((x) => x.type !== 'detail')) {
     const p = [Math.min(Math.max(n.p[0], 2), W - 8), Math.min(Math.max(n.p[1], 2), H - 6)];
     if (n.type === 'aux') {
       const face = features?.inclined?.find((f) => f.key === n.key);
@@ -416,11 +443,29 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   }
   // 孔編號先放,引線標註才會避開
   if (holes.length) put(holeTags(holes, L.views, toPaper));
-  for (const d of visible.filter((x) => !isLinear(x))) {
+  for (const d of visible.filter((x) => !isLinear(x) && !moved.has(x.id))) {
     const o = overrides[d.id] || {};
     const v = L.views[d.view];
     put(placeLeader(d, v, o, boxes, W, H));
     if (o.thread) prims.push(...threadArcs(d, v, o.thread, toPaper, { dim: d.id }));
+  }
+
+  // 搬到放大圖上的尺寸
+  const stacked = {};
+  for (const d of visible.filter((x) => moved.has(x.id))) {
+    const n = moved.get(d.id);
+    const v = L.views[n.view];
+    const zoom = { ...v, x: n.p[0], y: n.p[1], lo: n.c, scale: v.scale * n.k };
+    const o = overrides[d.id] || {};
+    if (isLinear(d)) {
+      const sign = Math.sign(d.out);
+      const key = `${n.id}:${d.kind}:${sign}`;
+      stacked[key] = (stacked[key] ?? -1) + 1;
+      put(dimPrims({ ...d, edge: n.c[d.kind === 'h' ? 1 : 0] + sign * n.r, out: sign * (5 + 7 * stacked[key]) }, zoom, o));
+    } else {
+      put(placeLeader(d, zoom, o, boxes, W, H));
+      if (o.thread) prims.push(...threadArcs(d, zoom, o.thread, toPaper, { dim: d.id }));
+    }
   }
 
   if (rows.length) prims.push(...bomTable(rows, W, H), ...balloons(rows, L.views.iso, toPaper));
@@ -470,5 +515,5 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     if (name === 'iso') y = H - 15 - bomHeight - tableHeight;
     text([v.x + (v.w * v.scale) / 2, y], name === cutName ? '剖面 A-A' : NAMES[name], 3, 'middle');
   }
-  return { ...L, prims, rows };
+  return { ...L, prims, rows, details };
 }
