@@ -1,4 +1,5 @@
 // 操作歷程:重播修改步驟,並讓孔在修改前後保有同一個編號
+import { autoSection } from './autosection.js';
 import { applyOp, features, bbox, project, sectionView, explode, VIEWS } from './kernel.js';
 
 const AXES = ['x', 'y', 'z'];
@@ -65,16 +66,23 @@ export class Model {
     return cur;
   }
 
-  snapshot(steps, section = null, factor = 0) {
+  snapshot(steps, section = null, factor = 0, auto = false) {
     const { shape, features: f, warnings } = this.build(steps);
     const views = Object.fromEntries(Object.keys(VIEWS).map((v) => [v, project(shape, v)]));
-    if (section) views[{ y: 'front', x: 'right', z: 'top' }[section.axis]] = sectionView(shape, section);
+    const place = (sec) => { views[{ y: 'front', x: 'right', z: 'top' }[sec.axis]] = sectionView(shape, sec); };
+    let used = section;
+    if (section) place(section);
+    else if (auto) {
+      used = autoSection(f, bbox(shape));
+      // 自動剖面算不出來時退回一般視圖,不讓整張圖失敗
+      if (used) try { place(used); } catch { used = null; }
+    }
     let feats = f;
     if (factor > 0 && f.parts.length > 1) {
       const e = explode(shape, factor);
       views.iso = project(e.shape, 'iso');
       feats = { ...f, parts: f.parts.map((p, i) => ({ ...p, offset: e.offsets[i] })) };
     }
-    return { views, features: feats, bbox: bbox(shape), warnings, section };
+    return { views, features: feats, bbox: bbox(shape), warnings, section: used };
   }
 }

@@ -29,6 +29,11 @@ await page.click('#sample');
 await page.waitForSelector('#sheet svg text.DIM', { timeout: 90000 });
 assert.ok((await texts()).includes('100'));
 await page.screenshot({ path: `${out}/loaded.png` });
+// 範例零件有沉頭孔:預設自動剖面;之後的測試改用不剖切的視圖
+assert.match(await page.textContent('#autoNote'), /目前自動使用.*剖面/, '自動剖面');
+assert.ok(await page.locator('#sheet line.HATCH').count() > 3, '剖面線');
+await page.selectOption('#section', ''); await page.waitForTimeout(300); await done();
+assert.equal(await page.locator('#sheet line.HATCH').count(), 0, '關閉剖面');
 
 await set('#size-x', '120');
 assert.ok((await texts()).includes('120'), '改長度');

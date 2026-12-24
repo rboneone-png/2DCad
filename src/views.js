@@ -77,13 +77,15 @@ export function sectionAt(section, u) {
 }
 
 /** 在上視圖畫剖切線 A-A (階梯剖面為折線) */
-export function cutLine(section, top, toPaper, frontView) {
+export function cutLine(section, top, toPaper, frontView, depth = {}) {
+  // 剖切箭頭畫在尺寸外側;中心線只畫過視圖本身,不穿過尺寸數字
+  const reach = (view, side) => Math.max(18, (depth[view]?.[side] || 0) + 6);
   if (section.axis === 'z') {
     // 水平剖切畫在前視圖上,箭頭向下看
     const y = toPaper(frontView, [frontView.lo[0], section.at])[1];
-    const from = frontView.x - 18;
-    const to = frontView.x + frontView.w * frontView.scale + 18;
-    const list = [{ type: 'line', a: [from, y], b: [to, y], layer: 'CENTER' }];
+    const from = frontView.x - reach('front', 'left');
+    const to = frontView.x + frontView.w * frontView.scale + reach('front', 'right');
+    const list = [{ type: 'line', a: [frontView.x - 3, y], b: [frontView.x + frontView.w * frontView.scale + 3, y], layer: 'CENTER' }];
     for (const [x, d] of [[from, 1], [to, -1]]) {
       list.push({ type: 'line', a: [x, y], b: [x + d * 4, y], layer: 'OUTLINE' }, { type: 'line', a: [x, y], b: [x, y - 6], layer: 'DIM' },
         { type: 'tri', pts: [[x, y - 6], [x - 0.8, y - 3], [x + 0.8, y - 3]], layer: 'DIM' },
@@ -97,13 +99,15 @@ export function cutLine(section, top, toPaper, frontView) {
   const P = (s, t) => (front ? [s, t] : [t, s]);
   const sOf = (u) => (front ? toPaper(top, [u, top.lo[1]])[0] : toPaper(top, [top.lo[0], u])[1]);
   const tOf = (at) => (front ? toPaper(top, [top.lo[0], at])[1] : toPaper(top, [at, top.lo[1]])[0]);
-  const from = (front ? top.x : top.y) - 18;
-  const to = (front ? top.x + top.w * top.scale : top.y + top.h * top.scale) + 18;
+  const from = (front ? top.x : top.y) - reach('top', front ? 'left' : 'bottom');
+  const to = (front ? top.x + top.w * top.scale : top.y + top.h * top.scale) + reach('top', front ? 'right' : 'top');
   const parts = section.parts || [{ to: Infinity, at: section.at }];
+  const near = (front ? top.x : top.y) - 3;
+  const far = (front ? top.x + top.w * top.scale : top.y + top.h * top.scale) + 3;
   const line = (a, b, layer) => out.push({ type: 'line', a, b, layer });
-  let s = from;
+  let s = near;
   parts.forEach((part, i) => {
-    const end = i === parts.length - 1 ? to : sOf(part.to);
+    const end = i === parts.length - 1 ? far : sOf(part.to);
     const t = tOf(part.at);
     line(P(s, t), P(end, t), 'CENTER');
     if (i < parts.length - 1) {
