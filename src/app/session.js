@@ -2,7 +2,7 @@
 import { app, blankState } from './state.js';
 import { render, viewer } from './render.js';
 import { status, $ } from './dom.js';
-import { call } from './client.js';
+import { call, restart } from './client.js';
 import { companyDefaults } from './title.js';
 import { gestures } from './interact.js';
 
@@ -70,6 +70,16 @@ export async function load(text, name, saved) {
   if (app.busy) return;
   app.busy = true;
   status('讀取中…');
+  // 久了顯示經過時間與取消鈕 (真實螺紋等複雜曲面可能要好幾分鐘)
+  const began = Date.now();
+  let cancelled = false;
+  const timer = setInterval(() => {
+    const seconds = Math.round((Date.now() - began) / 1000);
+    if (seconds < 8) return;
+    status(`讀取中… ${seconds} 秒 (零件較複雜)`);
+    $('#cancel').hidden = false;
+  }, 1000);
+  $('#cancel').onclick = () => { cancelled = true; restart(); };
   try {
     const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode });
     app.snap = res;
@@ -89,7 +99,17 @@ export async function load(text, name, saved) {
     status(`已載入 ${name}`);
   } catch (e) {
     status(e.message, true);
+    // 取消後換了新核心,把原本開著的模型載回去
+    if (cancelled && app.snap) {
+      status('已取消,正在恢復原本的圖…');
+      $('#cancel').hidden = true;
+      clearInterval(timer);
+      await call('load', { text: app.source, steps: app.state.steps, section: app.state.section, explode: app.state.explode });
+      status('已取消,保留原本的圖');
+    }
   } finally {
+    clearInterval(timer);
+    $('#cancel').hidden = true;
     app.busy = false;
   }
 }

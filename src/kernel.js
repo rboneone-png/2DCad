@@ -13,9 +13,15 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const axisIndex = (d) => d.findIndex((c) => Math.abs(Math.abs(c) - 1) < 1e-6);
 
+function noSolidReason(text) {
+  if (/=\s*DOCUMENT_FILE\s*\(/.test(text)) return '這是組合件的總表檔,零件放在其他檔案。請從 CAD 匯出成「單一 STEP 檔」';
+  if (/SHELL_BASED_SURFACE_MODEL|GEOMETRIC_CURVE_SET|WIREFRAME/.test(text)) return '這是曲面或線框模型,沒有實體 (solid)。請在 CAD 轉成實體後再匯出';
+  return 'STEP 檔裡沒有實體 (solid)';
+}
+
 export const loadStep = async (blob) => {
-  const shape = await importSTEP(blob);
-  if (!shape || !shape.faces || solidCount(shape) < 1) throw new Error('STEP 檔裡沒有實體 (solid)');
+  const shape = await importSTEP(blob).catch(() => null);
+  if (!shape || !shape.faces || solidCount(shape) < 1) throw new Error(noSolidReason(await blob.text()));
   return shape;
 };
 
@@ -60,6 +66,64 @@ function cylinderData(face) {
   return out;
 }
 
+/**
+ * 有些 CAD 把圓柱面輸出成 B-spline 或旋轉曲面。取樣法向量與點,判斷是否其實是圓柱。
+ * 回傳格式與 cylinderData 相同;不是圓柱回傳 null。
+ */
+function fittedCylinder(face) {
+  const at = [0.13, 0.5, 0.87];
+  const samples = [];
+  for (const u of at) {
+    for (const v of at) {
+      const p = arr(face.pointOnSurface(u, v));
+      const n = arr(face.normalAt(p)); // 長度不一定是 1
+      const l = Math.hypot(...n) || 1;
+      samples.push({ p, n: n.map((c) => c / l) });
+    }
+  }
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  let dir = [0, 0, 0];
+  for (const s of samples) {
+    const c = cross(samples[0].n, s.n);
+    if (Math.hypot(...c) > Math.hypot(...dir)) dir = c;
+  }
+  const len = Math.hypot(...dir);
+  if (len < 0.1) return null; // 平面
+  dir = dir.map((v) => v / len);
+  if (samples.some((s) => Math.abs(dot(s.n, dir)) > 1e-3)) return null;
+  // 垂直軸向的平面座標
+  const seed = Math.abs(dir[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const e1 = cross(dir, seed);
+  const k = Math.hypot(...e1);
+  const u = e1.map((v) => v / k);
+  const w = cross(dir, u);
+  const flat = (q) => [dot(q, u), dot(q, w)];
+  // 圓心 = 各法線的最小平方交點
+  let [a, b, c, x, y] = [0, 0, 0, 0, 0];
+  for (const s of samples) {
+    const p = flat(s.p);
+    const n = flat(s.n);
+    const m = [1 - n[0] * n[0], -n[0] * n[1], 1 - n[1] * n[1]];
+    a += m[0]; b += m[1]; c += m[2];
+    x += m[0] * p[0] + m[1] * p[1];
+    y += m[1] * p[0] + m[2] * p[1];
+  }
+  const det = a * c - b * b;
+  if (Math.abs(det) < 1e-6) return null;
+  const center = [(c * x - b * y) / det, (a * y - b * x) / det];
+  const radii = samples.map((s) => { const p = flat(s.p); return Math.hypot(p[0] - center[0], p[1] - center[1]); });
+  const radius = radii.reduce((s, r) => s + r, 0) / radii.length;
+  const tol = Math.max(1e-3, radius * 1e-4);
+  if (radii.some((r) => Math.abs(r - radius) > tol)) return null;
+  // 圓周角度範圍:邊界點之間最大的空隙以外
+  const angles = face.edges.flatMap((e) => Array.from({ length: 17 }, (_, i) => flat(arr(e.pointAt(i / 16)))))
+    .map((p) => Math.atan2(p[1] - center[1], p[0] - center[0])).sort((m, n) => m - n);
+  const gap = angles.reduce((m, v, i) => Math.max(m, i ? v - angles[i - 1] : v + 2 * Math.PI - angles.at(-1)), 0);
+  const span = gap < 0.6 ? 2 * Math.PI : 2 * Math.PI - gap;
+  const loc = [0, 1, 2].map((i) => u[i] * center[0] + w[i] * center[1]);
+  return { radius, loc, dir, span };
+}
+
 /** 辨識孔、圓柱凸台、圓角、倒角 */
 export function features(shape) {
   const cyls = new Map();
@@ -68,8 +132,9 @@ export function features(shape) {
   const outlines = new Map();
   const slanted = [];
   for (const face of shape.faces) {
-    if (face.geomType === 'CYLINDRE') {
-      const c = cylinderData(face);
+    const fitted = ['BSPLINE_SURFACE', 'REVOLUTION_SURFACE'].includes(face.geomType) ? fittedCylinder(face) : null;
+    if (face.geomType === 'CYLINDRE' || fitted) {
+      const c = fitted || cylinderData(face);
       // 軸向正規化: 讓最大分量為正
       const big = c.dir.reduce((m, v, i) => (Math.abs(v) > Math.abs(c.dir[m]) ? i : m), 0);
       if (c.dir[big] < 0) c.dir = c.dir.map((v) => -v);
