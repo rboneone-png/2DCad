@@ -23,6 +23,14 @@ test('視圖移動時維持投影對齊', () => {
   assert.deepEqual(delta('iso'), [-8, -9]);
 });
 
+test('視圖名稱可單獨移動', () => {
+  const at = (offsets, name) => draw(offsets).prims.find((p) => p.label === name).p;
+  for (const name of ['front', 'top', 'right', 'iso']) {
+    const [a, b] = [at({}, name), at({ [`label:${name}`]: [7, -5] }, name)];
+    assert.deepEqual([b[0] - a[0], b[1] - a[1]].map(Math.round), [7, -5], name);
+  }
+});
+
 test('球標可移動,引線起點仍在零件上', () => {
   const iso = { x: 0, y: 0, lo: [0, 0], w: 10, h: 10, scale: 1 };
   const rows = [{ no: 1, key: 'k', part: { min: [0, 0, 0], max: [2, 2, 2] } }];
