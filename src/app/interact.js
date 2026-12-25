@@ -105,6 +105,7 @@ function addManual(dim) {
 }
 export function setMode(next) {
   mode = next;
+  $('#sheet').classList.toggle('placing', Boolean(mode));
   picks = [];
   pendingTip = null;
   hoverSnap = null;
