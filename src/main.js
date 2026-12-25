@@ -45,6 +45,7 @@ $('#paper').onchange = (e) => commit((s) => { s.paper = e.target.value; });
 $('#angle').onchange = (e) => commit((s) => { s.angle = e.target.value; });
 $('#unit').onchange = (e) => commit((s) => { s.dimStyle = { ...s.dimStyle, unit: e.target.value }; });
 $('#holeTable').onchange = (e) => commit((s) => { s.holeTable = e.target.checked; });
+$('#resetLayout').onclick = () => commit((s) => { s.offsets = {}; });
 $('#reset').onclick = () => commit((s) => {
   const manual = new Set(s.manual.map((m) => m.id));
   s.overrides = Object.fromEntries(Object.entries(s.overrides).filter(([id]) => manual.has(id)));

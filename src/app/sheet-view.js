@@ -34,7 +34,7 @@ export function ownNote(s, id) {
 }
 export function renderSheet() {
   app.dims = currentDims();
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle });
+  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets });
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
@@ -45,10 +45,13 @@ export function renderSheet() {
     n.setAttribute('class', cls);
     if (p.dim) n.dataset.dim = p.dim;
     if (p.note) n.dataset.note = p.note;
+    // 可拖曳的物件:球標與視圖
+    const move = p.balloon ? `bal:${p.balloon}` : p.view ? `view:${p.view}` : null;
+    if (move) n.dataset.move = move;
     svg.append(n);
-    if ((p.dim || p.note) && (p.type === 'line' || p.type === 'circle')) {
+    if ((p.dim || p.note || move) && p.type !== 'text' && p.layer !== 'HATCH') {
       const grab = n.cloneNode();
-      grab.setAttribute('class', 'grab');
+      grab.setAttribute('class', p.balloon ? 'grab balloon' : p.view ? 'grab view' : 'grab');
       svg.append(grab);
     }
   }
