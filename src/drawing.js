@@ -17,7 +17,7 @@ const NAMES = { front: '前視圖', top: '上視圖', right: '右視圖', iso: '
 export const fmt = (v) => String(Math.round(v * 100) / 100 || 0);
 const uniq = (a) => a.filter((v, i) => a.findIndex((w) => Math.abs(w - v) < 1e-3) === i);
 
-function extent(geo) {
+export function extent(geo) {
   const lo = [Infinity, Infinity];
   const hi = [-Infinity, -Infinity];
   const put = (x, y) => { lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); };

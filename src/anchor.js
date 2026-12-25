@@ -1,5 +1,5 @@
 // 手動尺寸與引線的端點要跟著特徵走:記下它指的是哪個孔、哪條邊,模型改過後重新算座標
-import { AXES, VIEW_AXES } from './drawing.js';
+import { AXES, VIEW_AXES, extent } from './drawing.js';
 import { isOnGeometry } from './snap.js';
 
 const EPS = 1e-3;
@@ -51,14 +51,14 @@ const sameRef = (a, b) => ['t', 'id', 'side', 'at', 'i', 'n'].every((key) => a[k
 
 /** 依目前模型重算座標。full = 兩個座標都找得到原本指的東西 */
 export function followPoint(view, p, anchor, snap) {
-  if (!anchor) return { p, full: false };
+  if (!anchor) return { p, full: false, ok: [false, false] };
   const axes = VIEW_AXES[view];
   if (anchor.hole !== undefined) {
     const h = holesOf(snap.features).find((x) => x.id === anchor.hole && x.axis === anchor.axis);
-    return h ? { p: axes.map((k, i) => h.start[k] + anchor.dir[i] * h.radius), full: true } : { p, full: false };
+    return h ? { p: axes.map((k, i) => h.start[k] + anchor.dir[i] * h.radius), full: true, ok: [true, true] } : { p, full: false, ok: [false, false] };
   }
   const found = axes.map((k, i) => anchor.coords[i] && references(k, snap).find((r) => sameRef(r.ref, anchor.coords[i])));
-  return { p: found.map((r, i) => (r ? r.value : p[i])), full: found.every(Boolean) };
+  return { p: found.map((r, i) => (r ? r.value : p[i])), full: found.every(Boolean), ok: found.map(Boolean) };
 }
 
 /** 直徑/半徑尺寸:跟著孔的圓心與大小 */
@@ -88,7 +88,9 @@ export function followManual(m, snap, data) {
   const a = followPoint(m.view, m.p1, m.a1, snap);
   const b = followPoint(m.view, m.p2, m.a2, snap);
   const stale = [a, b].some((x) => !x.full && !isOnGeometry(data, x.p));
-  return { ...m, p1: a.p, p2: b.p, stale };
+  // 由自動尺寸轉來的:尺寸線放在視圖外側
+  const outside = m.outside ? { edge: extent(snap.views[m.view]).hi[m.kind === 'h' ? 1 : 0], out: 30 } : {};
+  return { ...m, ...outside, p1: a.p, p2: b.p, stale };
 }
 
 /** 引線指向的點也一樣跟著走 */
@@ -100,10 +102,10 @@ export function followTip(n, snap, data) {
 }
 
 // 繞軸轉 90 度 (與 kernel.rotate 同方向)
-const TURN = { x: ([x, y, z]) => [x, -z, y], y: ([x, y, z]) => [z, y, -x], z: ([x, y, z]) => [-y, x, z] };
+export const TURN = { x: ([x, y, z]) => [x, -z, y], y: ([x, y, z]) => [z, y, -x], z: ([x, y, z]) => [-y, x, z] };
 
 /** 視圖上的點轉向後落在哪個視圖、哪個座標 */
-function turnPoint(view, p, axis) {
+export function turnPoint(view, p, axis) {
   const q = [0, 0, 0];
   VIEW_AXES[view].forEach((k, i) => { q[k] = p[i]; });
   const out = TURN[axis](q);
@@ -117,10 +119,11 @@ function turnPoint(view, p, axis) {
  * 拖曳過的位置不再適用而清除,輔助視圖 (綁定斜面) 移除。
  */
 export function rotateAnnotations(state, axis) {
-  const keep = {};
+  // 拖曳過的位置在別的視圖不適用;公差等設定由 carryAnnotations 對應到轉向後的尺寸
   const settings = (id) => {
     const { drag, ...rest } = state.overrides[id] || {};
-    if (Object.keys(rest).length) keep[id] = rest;
+    if (Object.keys(rest).length) state.overrides[id] = rest;
+    else delete state.overrides[id];
   };
   state.manual = state.manual.map(({ a, a1, a2, ...m }) => {
     settings(m.id);
@@ -138,9 +141,7 @@ export function rotateAnnotations(state, axis) {
     const kind = swapped && m.kind !== 'aligned' ? { h: 'v', v: 'h' }[m.kind] : m.kind;
     return { ...m, view: s.view, kind, p1: s.p, p2: e.p };
   });
-  // 孔的直徑標註 (編號不變) 保留公差、螺紋等設定;其他自動尺寸轉向後是不同的尺寸
-  for (const id of Object.keys(state.overrides)) if (id.startsWith('dia:')) settings(id);
-  state.overrides = keep;
+  for (const id of Object.keys(state.overrides)) settings(id);
   state.notes = state.notes.filter((n) => n.type !== 'aux').map((n) => {
     if (n.type === 'detail') {
       const c = turnPoint(n.view, n.c, axis);
