@@ -249,7 +249,7 @@ export function bomTable(rows, W, H) {
 }
 
 /** 立體圖上的件號球標 (投影方向與核心的 iso 視圖一致) */
-export function balloons(rows, iso, toPaper) {
+export function balloons(rows, iso, toPaper, offsets = {}) {
   const out = [];
   const project = ([x, y, z]) => [(x + y) / Math.SQRT2, (-x + y + 2 * z) / Math.sqrt(6)];
   const mid = [iso.x + (iso.w * iso.scale) / 2, iso.y + (iso.h * iso.scale) / 2];
@@ -257,10 +257,13 @@ export function balloons(rows, iso, toPaper) {
     const offset = row.part.offset || [0, 0, 0]; // 爆炸圖的位移
     const from = toPaper(iso, project(row.part.min.map((v, i) => (v + row.part.max[i]) / 2 + offset[i])));
     const a = Math.atan2(from[1] - mid[1], from[0] - mid[0]) + (row.no - 1) * 0.15;
-    const c = [from[0] + Math.cos(a) * 18, from[1] + Math.sin(a) * 18];
-    out.push({ type: 'line', a: from, b: [c[0] - Math.cos(a) * 4, c[1] - Math.sin(a) * 4], layer: 'DIM' });
-    out.push({ type: 'circle', c, r: 4, layer: 'DIM' });
-    out.push({ type: 'text', p: [c[0], c[1] - 1.5], text: String(row.no), h: 3.5, anchor: 'middle', rot: 0, layer: 'TEXT' });
+    const [dx, dy] = offsets[`bal:${row.key}`] || [0, 0];
+    const c = [from[0] + Math.cos(a) * 18 + dx, from[1] + Math.sin(a) * 18 + dy];
+    const to = Math.atan2(c[1] - from[1], c[0] - from[0]); // 引線指向拖曳後的圓心
+    const balloon = row.key;
+    out.push({ type: 'line', a: from, b: [c[0] - Math.cos(to) * 4, c[1] - Math.sin(to) * 4], layer: 'DIM', balloon });
+    out.push({ type: 'circle', c, r: 4, layer: 'DIM', balloon });
+    out.push({ type: 'text', p: [c[0], c[1] - 1.5], text: String(row.no), h: 3.5, anchor: 'middle', rot: 0, layer: 'TEXT', balloon });
   }
   return out;
 }

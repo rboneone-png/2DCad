@@ -125,19 +125,51 @@ function startAction(e) {
   }
   const hit = pickAt(e.clientX, e.clientY, e.pointerType === 'mouse' ? 0 : 14);
   if (!hit) return null;
+  if (hit.move) return dragMove(e, hit.move);
   return hit.note ? dragNote(e, hit.note) : dragDim(e, hit.dim);
 }
 /** 找指標下的尺寸或文字;觸控時手指不準,往周圍多找一圈 */
 function pickAt(x, y, slack) {
   const offsets = [[0, 0]];
   for (const r of slack ? [slack / 2, slack] : []) for (let a = 0; a < 8; a++) offsets.push([r * Math.cos((a * Math.PI) / 4), r * Math.sin((a * Math.PI) / 4)]);
+  // 視圖只在「圖面」分頁可拖曳,避免平移畫面時誤移
+  const views = !$('[data-panel="view"]').hidden;
+  let view = null;
   for (const [dx, dy] of offsets) {
     const n = document.elementFromPoint(x + dx, y + dy);
-    if (n?.dataset?.note) return { note: n.dataset.note };
-    const dim = n?.dataset?.dim || (n?.classList.contains('grab') ? n.previousSibling?.dataset?.dim : null);
-    if (dim) return { dim };
+    const data = (n?.classList.contains('grab') ? n.previousSibling : n)?.dataset;
+    if (data?.note) return { note: data.note };
+    if (data?.dim) return { dim: data.dim };
+    if (data?.move?.startsWith('bal:')) return { move: data.move };
+    if (views && data?.move) view ||= { move: data.move };
   }
-  return null;
+  return view;
+}
+/** 拖曳球標或視圖 */
+function dragMove(e, key) {
+  const ctm = $('#sheet svg').getScreenCTM().inverse();
+  const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm);
+  const start = point(e);
+  const before = app.state.offsets[key] || [0, 0];
+  let to = null;
+  return {
+    move(ev) {
+      const p = point(ev);
+      const d = [p.x - start.x, start.y - p.y];
+      if (!to && Math.hypot(...d) < 0.8) return;
+      // 上視圖只能上下、右視圖只能左右
+      to = [before[0] + (key === 'view:top' ? 0 : d[0]), before[1] + (key === 'view:right' ? 0 : d[1])];
+      const keep = app.state.offsets;
+      app.state.offsets = { ...keep, [key]: to };
+      renderSheet();
+      app.state.offsets = keep;
+    },
+    end() {
+      if (to) commit((s) => { s.offsets[key] = to; });
+      else render();
+    },
+    cancel() { to = null; render(); },
+  };
 }
 // ---- 註解 ----
 // needsTip: 先點指向的位置,再點放置位置

@@ -64,6 +64,20 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   return { W, H, scale, views: { front, top, right, iso } };
 }
 
+/**
+ * 使用者拖曳過的視圖位置。三視圖要維持投影對齊:拖前視圖三個一起動,
+ * 上視圖只能上下、右視圖只能左右;立體圖自由移動。
+ */
+function shiftViews(views, offsets) {
+  const of = (name) => offsets[`view:${name}`] || [0, 0];
+  const [fx, fy] = of('front');
+  const shift = { front: [fx, fy], top: [fx, fy + of('top')[1]], right: [fx + of('right')[0], fy], iso: of('iso') };
+  for (const [name, [dx, dy]] of Object.entries(shift)) {
+    views[name].x += dx;
+    views[name].y += dy;
+  }
+}
+
 /** 各視圖每一側自動尺寸最外層離輪廓多遠 (mm) */
 function dimDepth(dims) {
   const out = {};
@@ -480,7 +494,7 @@ function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {} }) {
   const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
@@ -488,9 +502,11 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const revisions = revisionRows(title.revisions);
   const depth = dimDepth(dims.filter((d) => !overrides[d.id]?.deleted));
   const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth);
+  shiftViews(L.views, offsets);
   const prims = [];
   const noHidden = style?.hideAsm && features?.parts?.length > 1;
   for (const [name, v] of Object.entries(L.views)) {
+    const start = prims.length;
     for (const [list, layer] of [[noHidden ? [] : views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
       for (const g of list) {
         if (g.t === 'circle') prims.push({ type: 'circle', c: toPaper(v, g.c), r: g.r * v.scale, layer });
@@ -500,6 +516,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       }
     }
     if (views[name].cut) for (const [a, b] of hatch(views[name].cut, 3 / v.scale)) prims.push({ type: 'line', a: toPaper(v, a), b: toPaper(v, b), layer: 'HATCH' });
+    for (const p of prims.slice(start)) p.view = name;
   }
   if (features) {
     const all = centerlines(features, L.views, toPaper);
@@ -600,7 +617,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     }
   }
 
-  if (rows.length) prims.push(...bomTable(rows, W, H), ...balloons(rows, L.views.iso, toPaper));
+  if (rows.length) prims.push(...bomTable(rows, W, H), ...balloons(rows, L.views.iso, toPaper, offsets));
   if (holes.length) prims.push(...holeTable(holes, W, H - 10 - bomHeight, H));
 
   if (revisions.length) prims.push(...revisionTable(revisions, H));
@@ -645,7 +662,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     if (angle === 'first' && (name === 'front' || name === 'right')) y = H - 15;
     // 有版次表時,左上角的名稱往下讓
     if (revisions.length && name !== 'iso' && y === H - 15) y = Math.min(y, H - 14 - (revisions.length + 1) * 5.5);
-    if (name === 'iso') y = H - 15 - bomHeight - tableHeight;
+    if (name === 'iso') y = H - 15 - bomHeight - tableHeight + (offsets['view:iso']?.[1] || 0);
     text([v.x + (v.w * v.scale) / 2, y], name === cutName ? '剖面 A-A' : NAMES[name], 3, 'middle');
   }
   return { ...L, prims, rows, details };
