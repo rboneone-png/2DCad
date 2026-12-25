@@ -2,6 +2,7 @@
 import { app } from './state.js';
 import { autoDims, sheet } from '../drawing.js';
 import { isOnGeometry, snapData } from '../snap.js';
+import { followManual, followTip } from '../anchor.js';
 import { svgEl, primNode } from '../svg.js';
 import { gestures, drawOverlay } from './interact.js';
 import { $ } from './dom.js';
@@ -9,17 +10,13 @@ import { $ } from './dom.js';
 // ---- 圖面 ----
 function currentDims() {
   const auto = autoDims(app.snap, { holeTable: app.state.holeTable, style: app.state.dimStyle });
-  // 手動尺寸的端點必須仍落在圖形上,否則以橘色提醒
-  const manual = app.state.manual.map((m) => {
-    const data = dataOf(m.view);
-    const onCircle = (d) => data.curves.some((c) => Math.abs(c.r - d.r) < 1e-3 && Math.hypot(c.c[0] - d.c[0], c.c[1] - d.c[1]) < 0.01);
-    return { ...m, stale: m.c ? !onCircle(m) : !(isOnGeometry(data, m.p1) && isOnGeometry(data, m.p2)) };
-  });
+  // 手動尺寸跟著所指的特徵;找不到原本指的東西、端點又不在圖形上時,以橘色提醒
+  const manual = app.state.manual.map((m) => followManual(m, app.snap, dataOf(m.view)));
   return [...auto, ...manual];
 }
 // 引線指到的點若已不在圖形上 (模型改過),以橘色提醒
 function currentNotes() {
-  return app.state.notes.map((n) => ({ ...n, stale: Boolean(n.tip) && !isOnGeometry(dataOf(n.tip.view), n.tip.uv) }));
+  return app.state.notes.map((n) => (n.tip ? followTip(n, app.snap, dataOf(n.tip.view)) : n));
 }
 const snapCache = new WeakMap();
 export function dataOf(name) {
