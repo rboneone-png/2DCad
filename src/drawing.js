@@ -75,6 +75,7 @@ function shiftViews(views, offsets) {
   for (const [name, [dx, dy]] of Object.entries(shift)) {
     views[name].x += dx;
     views[name].y += dy;
+    views[name].dy = dy;
   }
 }
 
@@ -662,8 +663,12 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     if (angle === 'first' && (name === 'front' || name === 'right')) y = H - 15;
     // 有版次表時,左上角的名稱往下讓
     if (revisions.length && name !== 'iso' && y === H - 15) y = Math.min(y, H - 14 - (revisions.length + 1) * 5.5);
-    if (name === 'iso') y = H - 15 - bomHeight - tableHeight + (offsets['view:iso']?.[1] || 0);
-    text([v.x + (v.w * v.scale) / 2, y], name === cutName ? '剖面 A-A' : NAMES[name], 3, 'middle');
+    if (name === 'iso') y = H - 15 - bomHeight - tableHeight;
+    // 固定在頂端的名稱要跟著視圖上下移動 (其餘已隨 v.y 移動)
+    if (name === 'iso' || y === H - 15) y += v.dy || 0;
+    const [dx, dy] = offsets[`label:${name}`] || [0, 0]; // 使用者拖曳名稱
+    text([v.x + (v.w * v.scale) / 2 + dx, y + dy], name === cutName ? '剖面 A-A' : NAMES[name], 3, 'middle');
+    prims.at(-1).label = name;
   }
   return { ...L, prims, rows, details };
 }

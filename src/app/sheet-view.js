@@ -46,7 +46,7 @@ export function renderSheet() {
     if (p.dim) n.dataset.dim = p.dim;
     if (p.note) n.dataset.note = p.note;
     // 可拖曳的物件:球標與視圖
-    const move = p.balloon ? `bal:${p.balloon}` : p.view ? `view:${p.view}` : null;
+    const move = p.balloon ? `bal:${p.balloon}` : p.label ? `label:${p.label}` : p.view ? `view:${p.view}` : null;
     if (move) n.dataset.move = move;
     svg.append(n);
     if ((p.dim || p.note || move) && p.type !== 'text' && p.layer !== 'HATCH') {

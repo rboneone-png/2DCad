@@ -90,7 +90,7 @@ svg polygon.DIM { fill: #0b6b50; stroke: none; }
 svg text, svg text.DIM { stroke: none; fill: #111; }
 svg text.DIM { fill: #0b6b50; cursor: move; }
 svg text.userText { cursor: move; }
-svg [data-note], svg [data-move^="bal:"], svg .grab.balloon { cursor: move; }
+svg [data-note], svg [data-move^="bal:"], svg [data-move^="label:"], svg .grab.balloon { cursor: move; }
 svg .grab.view { cursor: default; }
 svg .override { fill: #c1121f !important; }
 svg .stale { fill: #e07a00 !important; }

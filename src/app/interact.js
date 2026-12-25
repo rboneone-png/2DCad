@@ -140,12 +140,12 @@ function pickAt(x, y, slack) {
     const data = (n?.classList.contains('grab') ? n.previousSibling : n)?.dataset;
     if (data?.note) return { note: data.note };
     if (data?.dim) return { dim: data.dim };
-    if (data?.move?.startsWith('bal:')) return { move: data.move };
+    if (data?.move && !data.move.startsWith('view:')) return { move: data.move };
     if (views && data?.move) view ||= { move: data.move };
   }
   return view;
 }
-/** 拖曳球標或視圖 */
+/** 拖曳球標、視圖名稱或視圖 */
 function dragMove(e, key) {
   const ctm = $('#sheet svg').getScreenCTM().inverse();
   const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm);
