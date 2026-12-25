@@ -40,9 +40,13 @@ aside label > input { flex: 1; min-width: 0; }
 #dimPanel textarea { width: 100%; font: inherit; border: 1px solid #c3cad5; border-radius: 6px; padding: 4px 8px; resize: vertical; }
 .panelHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .panelHead h3 { font-size: 14px; }
+#dimPanel summary { cursor: pointer; padding: 3px 0; color: #1c64d9; }
 /* 窄螢幕:修改框固定在畫面下方,上面仍看得到圖 */
 @media (max-width: 800px) {
-  #dimPanel:not(:empty) { position: fixed; inset: auto 0 0 0; width: auto; max-height: 42vh; border-radius: 12px 12px 0 0; z-index: 10; }
+  #dimPanel:not(:empty) { position: fixed; inset: auto 0 0 0; width: auto; max-height: 36vh; border-radius: 12px 12px 0 0; z-index: 10; padding-top: 0; }
+  #dimPanel .panelHead h3 { margin: 6px 0; }
+  #dimPanel .note { margin: 2px 0; }
+  #dimPanel input, #dimPanel select { padding-top: 2px; padding-bottom: 2px; }
   #dimPanel label { margin: 3px 0; }
 }
 /* 16px 以下的輸入框在手機上聚焦時會自動放大整頁 */

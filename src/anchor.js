@@ -98,3 +98,56 @@ export function followTip(n, snap, data) {
   const now = followPoint(view, uv, n.tip.a, snap);
   return { ...n, tip: { ...n.tip, uv: now.p }, stale: !now.full && !isOnGeometry(data, now.p) };
 }
+
+// 繞軸轉 90 度 (與 kernel.rotate 同方向)
+const TURN = { x: ([x, y, z]) => [x, -z, y], y: ([x, y, z]) => [z, y, -x], z: ([x, y, z]) => [-y, x, z] };
+
+/** 視圖上的點轉向後落在哪個視圖、哪個座標 */
+function turnPoint(view, p, axis) {
+  const q = [0, 0, 0];
+  VIEW_AXES[view].forEach((k, i) => { q[k] = p[i]; });
+  const out = TURN[axis](q);
+  const depth = TURN[axis]([0, 1, 2].map((k) => Number(!VIEW_AXES[view].includes(k)))).findIndex(Boolean);
+  const to = Object.keys(VIEW_AXES).find((v) => !VIEW_AXES[v].includes(depth));
+  return { view: to, p: VIEW_AXES[to].map((k) => out[k] || 0) };
+}
+
+/**
+ * 模型轉向時,手動尺寸、引線、局部放大圈一起轉到對應的視圖;
+ * 拖曳過的位置不再適用而清除,輔助視圖 (綁定斜面) 移除。
+ */
+export function rotateAnnotations(state, axis) {
+  const keep = {};
+  const settings = (id) => {
+    const { drag, ...rest } = state.overrides[id] || {};
+    if (Object.keys(rest).length) keep[id] = rest;
+  };
+  state.manual = state.manual.map(({ a, a1, a2, ...m }) => {
+    settings(m.id);
+    if (m.c) {
+      const c = turnPoint(m.view, m.c, axis);
+      if (m.angle === undefined) return { ...m, view: c.view, c: c.p };
+      const edge = turnPoint(m.view, [m.c[0] + Math.cos(m.angle), m.c[1] + Math.sin(m.angle)], axis);
+      return { ...m, view: c.view, c: c.p, angle: Math.atan2(edge.p[1] - c.p[1], edge.p[0] - c.p[0]) };
+    }
+    const s = turnPoint(m.view, m.p1, axis);
+    const e = turnPoint(m.view, m.p2, axis);
+    // 水平尺寸轉成垂直 (或相反)
+    const flat = turnPoint(m.view, [m.p1[0] + 1, m.p1[1]], axis).p;
+    const swapped = Math.abs(flat[0] - s.p[0]) < EPS;
+    const kind = swapped && m.kind !== 'aligned' ? { h: 'v', v: 'h' }[m.kind] : m.kind;
+    return { ...m, view: s.view, kind, p1: s.p, p2: e.p };
+  });
+  // 孔的直徑標註 (編號不變) 保留公差、螺紋等設定;其他自動尺寸轉向後是不同的尺寸
+  for (const id of Object.keys(state.overrides)) if (id.startsWith('dia:')) settings(id);
+  state.overrides = keep;
+  state.notes = state.notes.filter((n) => n.type !== 'aux').map((n) => {
+    if (n.type === 'detail') {
+      const c = turnPoint(n.view, n.c, axis);
+      return { ...n, view: c.view, c: c.p };
+    }
+    if (!n.tip) return n;
+    const tip = turnPoint(n.tip.view, n.tip.uv, axis);
+    return { ...n, tip: { view: tip.view, uv: tip.p } };
+  });
+}

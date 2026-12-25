@@ -123,6 +123,7 @@ export function renderDimPanel() {
       panel.append(el('p', { className: 'note', id: 'tapHint', textContent: `⌀${fmt(valueOf(d))} 是 ${match[0]} 的攻牙底孔。` }), apply);
     }
   }
+  const extra = [];
   if (d.kind !== 'r' && d.kind !== 'note' && d.kind !== 'ang') {
     const fit = el('select', {}, el('option', { value: '', textContent: '無' }), ...FITS.map((f) => el('option', { value: f, textContent: f, selected: o.fit === f })));
     fit.id = 'fitClass';
@@ -130,16 +131,25 @@ export function renderDimPanel() {
       s.overrides[d.id] = { ...s.overrides[d.id], fit: fit.value };
       if (!fit.value) delete s.overrides[d.id].fit;
     }));
-    panel.append(el('label', {}, '配合公差', fit));
+    extra.push(el('label', {}, '配合公差', fit));
   }
-  panel.append(
-    field('tol', '公差', '±0.05'),
+  extra.push(
     field('prefix', '前綴', d.count > 1 ? `${d.count}×` : '例如 M6'),
     field('suffix', '後綴', d.note?.trim() || ''),
     field('text', '顯示文字', '只改圖面,會標紅色'),
+  );
+  // 手機畫面小,少用的欄位收起來;已經填過值就展開
+  const used = ['fit', 'prefix', 'suffix', 'text'].some((key) => o[key] !== undefined);
+  const more = el('details', { id: 'moreFields', open: moreOpen ?? (used || !matchMedia('(max-width: 800px)').matches) },
+    el('summary', { textContent: '更多設定' }), ...extra);
+  more.querySelector('summary').addEventListener('click', () => { moreOpen = !more.open; });
+  panel.append(
+    field('tol', '公差', '±0.05'),
+    more,
     el('button', { textContent: '刪除此尺寸', id: 'delete', onpointerdown: keepFocus, onclick: remove }),
   );
 }
+let moreOpen = null; // 使用者手動開合後就照他的選擇
 // 按鈕不搶走輸入框焦點,避免 change 事件重畫面板而讓點擊落空
 const keepFocus = (e) => e.preventDefault();
 function panelHead(title) {
