@@ -5,6 +5,7 @@ import { status, $ } from './dom.js';
 import { call, restart } from './client.js';
 import { DEFAULT_STYLE } from '../units.js';
 import { companyDefaults } from './title.js';
+import { carryAnnotations } from '../carry.js';
 import { gestures } from './interact.js';
 
 /** 所有修改都走這裡:先套用到模型,成功才記入歷程 */
@@ -13,7 +14,10 @@ export async function commit(change) {
   const next = structuredClone(app.state);
   change(next);
   if (JSON.stringify(next) === JSON.stringify(app.state)) return true;
+  const before = app.snap;
   if (!(await apply(next))) return false;
+  // 改了模型:公差等設定跟著原本的特徵
+  if (next.steps.length > app.state.steps.length && app.snap.features.parts.length <= 1) carryAnnotations(app.state, next, before, app.snap);
   app.undo.push(app.state);
   if (app.undo.length > 100) app.undo.shift();
   app.redo = [];

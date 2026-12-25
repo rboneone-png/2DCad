@@ -80,7 +80,7 @@ test('轉向後手動尺寸與引線跟著轉到對應視圖', () => {
       assert.deepEqual(now.map((d) => d.stale), [false, false, false, false], `${axis} ${i}`);
       assert.equal(followTip(s.notes[0], snap, snapData(snap.views[s.notes[0].tip.view])).stale, false, `${axis} ${i}`);
     }
-    assert.deepEqual(s.overrides, { m1: { tol: '±0.1' } });
+    assert.deepEqual(s.overrides, { m1: { tol: '±0.1' }, 'ov:x': { tol: '±1' } });
     assert.deepEqual(s.manual.map((m) => m.view), ['top', 'top', 'top', 'front']);
   }
 });
