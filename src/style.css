@@ -92,6 +92,11 @@ svg text.DIM { fill: #0b6b50; cursor: move; }
 svg text.userText { cursor: move; }
 svg [data-note], svg [data-move^="bal:"], svg [data-move^="label:"], svg .grab.balloon { cursor: move; }
 svg .grab.view { cursor: default; }
+/* 視圖只在「圖面」分頁可拖曳,游標也只在那時變成十字移動 */
+#board:has([data-panel="view"]:not([hidden])) svg :is([data-move^="view:"], .grab.view) { cursor: move; }
+svg polygon[data-dim] { cursor: move; }
+/* 正在標註時不提示拖曳 */
+#sheet.placing svg * { cursor: crosshair !important; }
 svg .override { fill: #c1121f !important; }
 svg .stale { fill: #e07a00 !important; }
 svg .selected { stroke: #1c64d9; }
