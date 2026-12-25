@@ -401,7 +401,9 @@ function placeLeader(d, v, o, boxes, W, H, segments = []) {
 }
 
 /** 單一尺寸 → 圖元 */
-function dimPrims(d, v, o, place = null) {
+const ARROWS_FIT = 6.5; // 尺寸線短於此 (mm) 放不下兩個箭頭
+
+export function dimPrims(d, v, o, place = null) {
   const out = [];
   const [dx, dy] = o.drag || [0, 0];
   const text = label(d, o);
@@ -440,10 +442,16 @@ function dimPrims(d, v, o, place = null) {
     }
     line(qa, qb, { main: d.kind });
     const ang = Math.atan2(qb[1] - qa[1], qb[0] - qa[0]);
-    arrow(qa, ang);
-    arrow(qb, ang + Math.PI);
-    const slide = dx * t[0] + dy * t[1];
     const span = Math.hypot(qb[0] - qa[0], qb[1] - qa[1]);
+    // 兩個箭頭在內側放不下時翻到外側;使用者可再反向
+    const outward = (span < ARROWS_FIT) !== Boolean(o.flip);
+    arrow(qa, outward ? ang + Math.PI : ang);
+    arrow(qb, outward ? ang : ang + Math.PI);
+    if (outward) {
+      const u = [Math.cos(ang), Math.sin(ang)];
+      for (const [p, s] of [[qa, -1], [qb, 1]]) line(p, [p[0] + u[0] * s * 5, p[1] + u[1] * s * 5]);
+    }
+    const slide = dx * t[0] + dy * t[1];
     const w = textWidth(text, H);
     // 文字放不下時移到尺寸線外側
     const out2 = !drag0(o) && w > span - 5 ? span / 2 + w / 2 + 3.5 : 0;

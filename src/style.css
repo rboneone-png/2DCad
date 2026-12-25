@@ -125,3 +125,5 @@ svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: non
 #cancel:not([hidden]) + progress + #status, #cancel:not([hidden]) + #status { margin-left: 8px; }
 aside button.aux { display: block; margin: 4px 0; }
 #modelPanel #parts { margin-top: 6px; }
+svg .preview { stroke: #e6007e; fill: none; pointer-events: none; }
+svg polygon.preview, svg text.preview { fill: #e6007e; stroke: none; }

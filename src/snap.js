@@ -52,7 +52,8 @@ export function snapData(view) {
       }
     }
   }
-  return { points: [...found.values()], segments: segs, curves };
+  const lines = geo.filter((g) => g.t === 'line').map((g) => [g.p[0], g.p[1]]);
+  return { points: [...found.values()], segments: segs, curves, lines };
 }
 
 function closestOnSegment(p, [a, b]) {
