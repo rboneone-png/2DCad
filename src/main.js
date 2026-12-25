@@ -1,4 +1,5 @@
 // 進入點:串接各模組與按鈕
+import { rotateAnnotations } from './anchor.js';
 import { $, status, $$ } from './app/dom.js';
 import { load, projectData, AUTO_KEY, history, commit } from './app/session.js';
 import { app } from './app/state.js';
@@ -51,14 +52,12 @@ $('#reset').onclick = () => commit((s) => {
 $$('[data-mode]').forEach((b) => { b.onclick = () => app.snap && setMode(mode === b.dataset.mode ? null : b.dataset.mode); });
 $$('[data-axis]').forEach((b) => {
   b.onclick = () => {
-    // 轉向後視圖座標全部改變,手動尺寸與調整一併清除 (可復原)
+    // 轉向後手動尺寸與引線跟著轉到對應的視圖
     app.selected = null;
     commit((s) => {
       s.steps.push([{ type: 'rotate', axis: b.dataset.axis }]);
-      s.manual = [];
-      s.overrides = {};
+      rotateAnnotations(s, b.dataset.axis);
       s.section = null;
-      s.notes = s.notes.filter((n) => !n.tip && n.type !== 'detail' && n.type !== 'aux');
     });
   };
 });
