@@ -143,8 +143,14 @@ export function renderDimPanel() {
   const more = el('details', { id: 'moreFields', open: moreOpen ?? (used || !matchMedia('(max-width: 800px)').matches) },
     el('summary', { textContent: '更多設定' }), ...extra);
   more.querySelector('summary').addEventListener('click', () => { moreOpen = !more.open; });
+  const flip = el('button', { textContent: '箭頭反向', id: 'flip', onpointerdown: keepFocus });
+  flip.onclick = () => commit((s) => {
+    s.overrides[d.id] = { ...s.overrides[d.id], flip: !o.flip };
+    if (o.flip) delete s.overrides[d.id].flip;
+  });
   panel.append(
     field('tol', '公差', '±0.05'),
+    ...(d.kind === 'h' || d.kind === 'v' || d.kind === 'aligned' ? [flip] : []),
     more,
     el('button', { textContent: '刪除此尺寸', id: 'delete', onpointerdown: keepFocus, onclick: remove }),
   );

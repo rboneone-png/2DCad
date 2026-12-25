@@ -3,14 +3,17 @@ import { app } from './state.js';
 import { findCurve, findSnap, SNAP_NAMES } from '../snap.js';
 import { dataOf, renderSheet, findNote, ownNote } from './sheet-view.js';
 import { $, status, $$ } from './dom.js';
-import { toPaper, valueOf } from '../drawing.js';
-import { svgEl } from '../svg.js';
+import { toPaper, valueOf, dimPrims } from '../drawing.js';
+import { lineOrPoint, toLine, betweenLines, placeDim } from '../place.js';
+import { svgEl, primNode } from '../svg.js';
 import { commit, history } from './session.js';
 import { render } from './render.js';
 import { createGestures } from '../gestures.js';
 
 export let mode = null;
 let picks = [];
+let draft = null; // 兩點 (或線) 已選好,等待放置尺寸線
+const linear = () => mode === 'lin' || mode === 'aligned';
 // ---- 鎖點 ----
 let hoverSnap = null;
 /** 指標位置 → 最近的鎖點 (三個正投影視圖) */
@@ -23,13 +26,20 @@ function locate(e) {
   for (const name of ['front', 'top', 'right']) {
     // 第二點必須與第一點在同一視圖
     if (picks.length && picks[0].view !== name) continue;
+    if (draft && draft.view !== name) continue;
     const v = app.drawn.views[name];
     const q = [(paper[0] - v.x) / v.scale + v.lo[0], (paper[1] - v.y) / v.scale + v.lo[1]];
     let hit;
     if (mode === 'dia' || mode === 'r') {
       const curve = findCurve(dataOf(name), q, tol / v.scale);
       hit = curve && { curve, p: curve.c, type: 'center' };
-    } else hit = findSnap(dataOf(name), q, tol / v.scale);
+    } else {
+      const data = dataOf(name);
+      hit = findSnap(data, q, tol / v.scale);
+      if (linear()) hit = lineOrPoint(hit, data.lines, q, tol / v.scale);
+      // 已選好一條線時,只接受另一條平行線,其他位置都是放置尺寸線
+      if (draft && !(hit?.line && draft.line && betweenLines(draft.line, hit.line))) hit = null;
+    }
     if (!hit) continue;
     const d = hit.curve ? 0 : Math.hypot(hit.p[0] - q[0], hit.p[1] - q[1]) * v.scale;
     if (!best || d < best.d) best = { ...hit, view: name, d };
@@ -60,12 +70,39 @@ export function drawOverlay() {
     layer.append(n);
   };
   if (picks.length) mark(...screen(picks[0].view, picks[0].p), 'end');
+  const stroke = (view, [a, b]) => {
+    const [x1, y1] = screen(view, a);
+    const [x2, y2] = screen(view, b);
+    const n = svgEl('line', { x1, y1, x2, y2, class: 'pick' });
+    n.style.strokeWidth = 5 * u;
+    layer.append(n);
+  };
+  if (draft?.line) stroke(draft.view, draft.line);
+  if (draft && !hoverSnap && cursorAt) {
+    const d = placed(cursorAt);
+    const j = d.kind === 'h' ? 1 : 0;
+    const shown = { ...d, id: 'preview', style: app.state.dimStyle, ...(d.gap !== undefined ? { edge: d.p1[j] + d.gap, out: 0 } : {}) };
+    for (const p of dimPrims(shown, app.drawn.views[d.view], {})) {
+      const n = primNode(p, app.drawn.H);
+      if (!n) continue;
+      n.setAttribute('class', `${p.layer} preview`);
+      layer.append(n);
+    }
+  }
   if (!hoverSnap) return;
+  if (hoverSnap.line) stroke(hoverSnap.view, hoverSnap.line);
   const [x, y] = screen(hoverSnap.view, hoverSnap.p);
   if (hoverSnap.curve) {
     const c = svgEl('circle', { cx: x, cy: y, r: hoverSnap.curve.r * app.drawn.views[hoverSnap.view].scale, class: 'pick' });
     c.style.strokeWidth = 5 * u;
     layer.append(c);
+  }
+  if (hoverSnap.line) {
+    const [x, y] = screen(hoverSnap.view, hoverSnap.p);
+    const label = svgEl('text', { x: x + 10 * u, y: y - 10 * u, 'font-size': 13 * u, class: 'snapName' });
+    label.textContent = '線';
+    layer.append(label);
+    return;
   }
   if (picks.length) {
     const [x1, y1] = screen(picks[0].view, picks[0].p);
@@ -78,24 +115,52 @@ export function drawOverlay() {
   label.textContent = hoverSnap.curve ? (mode === 'dia' ? '直徑' : '半徑') : SNAP_NAMES[hoverSnap.type];
   layer.append(label);
 }
+let cursorAt = null; // 放置中的游標位置 (紙面 mm)
 function hover(e) {
   hoverSnap = mode && e ? locate(e) : null;
+  cursorAt = draft && e ? paperPoint(e) : null;
   drawOverlay();
+}
+/** 游標位置 → 完成的尺寸 */
+function placed(paper) {
+  const v = app.drawn.views[draft.view];
+  const c = [(paper[0] - v.x) / v.scale + v.lo[0], (paper[1] - v.y) / v.scale + v.lo[1]];
+  return placeDim(draft, mode, c, v.scale);
+}
+function startPlacing(next) {
+  draft = next;
+  picks = [];
+  hoverSnap = null;
+  cursorAt = null;
+  $('#hint').textContent = mode === 'aligned' ? '移動到尺寸線位置,點一下放置' : `${draft.kind ? '移動到尺寸線位置' : '放在上下方=水平、左右方=垂直'},點一下放置${draft.line ? ' (或點另一條平行線量距離)' : ''}`;
+  drawOverlay();
+}
+/** 放置階段的點擊:點到平行線改量線距,否則放下尺寸線 */
+function commitPlace(e) {
+  const hit = locate(e);
+  if (hit) { startPlacing({ view: draft.view, ...betweenLines(draft.line, hit.line) }); return; }
+  addManual(placed(paperPoint(e)));
 }
 function commitPick(hit) {
   if (hit.curve) {
     const c = hit.curve;
     const angle = c.t === 'arc' ? ((c.a0 + ((c.a1 - c.a0 + 360) % 360) / 2) * Math.PI) / 180 : undefined;
     addManual({ view: hit.view, kind: mode, c: c.c, r: c.r, angle });
-  } else pickPoint(hit.view, hit.p);
+  } else if (hit.line) pickLine(hit.view, hit.line);
+  else pickPoint(hit.view, hit.p);
+}
+function pickLine(view, line) {
+  if (!picks.length) { startPlacing({ view, p1: line[0], p2: line[1], line }); return; }
+  const d = toLine(picks[0].p, line);
+  if (!d || Math.hypot(d.p2[0] - d.p1[0], d.p2[1] - d.p1[1]) < 1e-6) { status('這個點在線上,請改選別的位置', true); drawOverlay(); return; }
+  startPlacing({ view, ...d });
 }
 function pickPoint(view, p) {
   picks.push({ view, p });
-  if (picks.length < 2) { $('#hint').textContent = '再點第二個點'; drawOverlay(); return; }
+  if (picks.length < 2) { $('#hint').textContent = '再點第二個點,或點一條線'; drawOverlay(); return; }
   const [a, b] = picks;
-  const d = { view, kind: mode, p1: a.p, p2: b.p };
-  if (valueOf(d) < 1e-6) { picks = []; status('這兩點在此方向的距離是 0', true); drawOverlay(); return; }
-  addManual(d);
+  if (valueOf({ kind: 'aligned', p1: a.p, p2: b.p }) < 1e-6) { picks = []; status('兩個點重合,請重新選', true); drawOverlay(); return; }
+  startPlacing({ view, p1: a.p, p2: b.p });
 }
 function addManual(dim) {
   const id = `m${Date.now().toString(36)}`;
@@ -107,10 +172,12 @@ export function setMode(next) {
   mode = next;
   $('#sheet').classList.toggle('placing', Boolean(mode));
   picks = [];
+  draft = null;
+  cursorAt = null;
   pendingTip = null;
   hoverSnap = null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '移到第一個點,看到鎖點標記後放開 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
   if (app.snap) renderSheet();
 }
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
@@ -120,7 +187,12 @@ function startAction(e) {
     hover(e);
     return {
       move: hover,
-      end: (ev) => { const hit = locate(ev); hoverSnap = null; if (hit) commitPick(hit); else drawOverlay(); },
+      end: (ev) => {
+        if (draft) { commitPlace(ev); return; }
+        const hit = locate(ev);
+        hoverSnap = null;
+        if (hit) commitPick(hit); else drawOverlay();
+      },
       cancel: () => { hoverSnap = null; drawOverlay(); },
     };
   }

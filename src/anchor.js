@@ -90,7 +90,10 @@ export function followManual(m, snap, data) {
   const stale = [a, b].some((x) => !x.full && !isOnGeometry(data, x.p));
   // 由自動尺寸轉來的:尺寸線放在視圖外側
   const outside = m.outside ? { edge: extent(snap.views[m.view]).hi[m.kind === 'h' ? 1 : 0], out: 30 } : {};
-  return { ...m, ...outside, p1: a.p, p2: b.p, stale };
+  // 使用者放置的尺寸線:跟著第一點移動
+  const j = m.kind === 'h' ? 1 : 0;
+  const placed = m.gap !== undefined ? { edge: a.p[j] + m.gap, out: 0 } : {};
+  return { ...m, ...outside, ...placed, p1: a.p, p2: b.p, stale };
 }
 
 /** 引線指向的點也一樣跟著走 */
@@ -139,7 +142,14 @@ export function rotateAnnotations(state, axis) {
     const flat = turnPoint(m.view, [m.p1[0] + 1, m.p1[1]], axis).p;
     const swapped = Math.abs(flat[0] - s.p[0]) < EPS;
     const kind = swapped && m.kind !== 'aligned' ? { h: 'v', v: 'h' }[m.kind] : m.kind;
-    return { ...m, view: s.view, kind, p1: s.p, p2: e.p };
+    const out = { ...m, view: s.view, kind, p1: s.p, p2: e.p };
+    if (m.gap !== undefined) {
+      const at = [...m.p1];
+      at[m.kind === 'h' ? 1 : 0] += m.gap;
+      const k = kind === 'h' ? 1 : 0;
+      out.gap = turnPoint(m.view, at, axis).p[k] - s.p[k];
+    }
+    return out;
   });
   for (const id of Object.keys(state.overrides)) settings(id);
   state.notes = state.notes.filter((n) => n.type !== 'aux').map((n) => {

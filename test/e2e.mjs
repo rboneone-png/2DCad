@@ -63,7 +63,7 @@ assert.ok(moved > 10 && moved < 60, `拖曳距離 ${moved}`);
 const count = (await texts()).length;
 // 自動鎖點:點在角落附近即可吸附到端點
 await page.click('#sheet text.DIM:text-is("60")'); // 選取任一尺寸不影響新增
-await press('[data-mode="h"]');
+await press('[data-mode="lin"]');
 // 取前視圖最下方水平線的兩端 (圖紙座標 → 螢幕座標)
 const ends = await page.evaluate(() => {
   const svg = document.querySelector('#sheet svg');
@@ -76,6 +76,9 @@ await page.mouse.move(ends[0][0] + 5, ends[0][1] + 4);
 assert.match(await page.textContent('#sheet .snapName'), /端點|交點/, '顯示鎖點類型');
 await page.mouse.down(); await page.mouse.up();
 await page.mouse.move(ends[1][0] - 4, ends[1][1] + 5);
+await page.mouse.down(); await page.mouse.up();
+// 第三下放置尺寸線:放在兩點下方 → 水平尺寸
+await page.mouse.move((ends[0][0] + ends[1][0]) / 2, ends[0][1] + 25);
 await page.mouse.down(); await page.mouse.up();
 await page.waitForTimeout(200);
 assert.equal((await texts()).length, count + 1, '鎖點新增尺寸');
@@ -310,7 +313,7 @@ assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= screen.width && menu.hei
 await phone.screenshot({ path: `${out}/phone-menu.png` });
 await phone.tap('[popovertarget="menuExport"]');
 await phone.tap('[data-tab="note"]');
-assert.ok(await phone.isVisible('[data-mode="detail"]') && !(await phone.isVisible('[data-mode="h"]')), '手機分頁');
+assert.ok(await phone.isVisible('[data-mode="detail"]') && !(await phone.isVisible('[data-mode="lin"]')), '手機分頁');
 await phone.close();
 
 assert.deepEqual(errors.filter((e) => !/WebGL|GPU/.test(e) && !/STEP|step/i.test(e)), []);
