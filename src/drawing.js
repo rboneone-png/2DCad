@@ -7,6 +7,7 @@ import { num } from './units.js';
 import { boltCircles, mirrored, startAngle } from './patterns.js';
 import { toleranceClass, toleranceTable, TOL_WIDTH, TOL_HEIGHT } from './tolerance.js';
 import { autoDetails, movedDims } from './autodetail.js';
+import { turned } from './turned.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -216,6 +217,25 @@ export function autoDims({ views, features: all, bbox }, { holeTable: useTable =
     }
   }
 
+  // 車削件:側視圖標各段直徑,階面長度由端面起算
+  const shaft = turned(features, bbox);
+  if (shaft) {
+    const k = AXES.indexOf(shaft.axis);
+    const i = VIEW_AXES[shaft.view].indexOf(k); // 主軸在視圖裡是水平 (0) 或垂直 (1)
+    const j = 1 - i;
+    const across = VIEW_AXES[shaft.view][j];
+    const middle = (bbox.min[k] + bbox.max[k]) / 2;
+    const point = (a, b) => (i === 0 ? [a, b] : [b, a]);
+    for (const step of shaft.steps) {
+      const at = (step.from + step.to) / 2;
+      const low = i === 0 ? 'l' : 'b';
+      const high = i === 0 ? 'r' : 't';
+      const d = linear(`od:${shaft.axis}:${step.r}`, shaft.view, j === 0 ? 'h' : 'v',
+        point(at, shaft.center[across] - step.r), point(at, shaft.center[across] + step.r), at < middle ? low : high, { type: 'outline' });
+      d.dia = true;
+    }
+  }
+
   // 階高 / 板厚與外形
   const [mn, mx] = [bbox.min, bbox.max];
   const span = (axis) => ({ type: 'stretch', axis });
@@ -225,8 +245,11 @@ export function autoDims({ views, features: all, bbox }, { holeTable: useTable =
     // 口袋/長槽的側壁已由輪廓尺寸標註,不再當成階高
     const walls = (features.outlines || []).filter((o) => AXES.indexOf(o.axis) !== ai).flatMap((o) => [o.min[ai], o.max[ai]]);
     const inner = features.levels[AXES[ai]].filter((v) => v > mn[ai] + 1e-3 && v < mx[ai] - 1e-3 && !walls.some((w) => Math.abs(w - v) < 1e-3));
-    if (inner.length <= 4) inner.forEach((v, i) => linear(`lvl:${AXES[ai]}:${i}`, view, kind, point(mn[ai]), point(v), side, span(AXES[ai])));
-    linear(`ov:${AXES[ai]}`, view, kind, point(mn[ai]), point(mx[ai]), side, span(AXES[ai]));
+    // 車削件已標最大直徑,不再重複標截面的外形
+    const repeated = shaft && AXES[ai] !== shaft.axis && Math.abs(mx[ai] - mn[ai] - 2 * Math.max(...shaft.steps.map((s) => s.r))) < 0.02;
+    // 階面太多時圖面會太亂;車削件的階長是必要尺寸,放寬上限
+    if (inner.length <= (shaft?.axis === AXES[ai] ? 16 : 10)) inner.forEach((v, i) => linear(`lvl:${AXES[ai]}:${i}`, view, kind, point(mn[ai]), point(v), side, span(AXES[ai])));
+    if (!repeated) linear(`ov:${AXES[ai]}`, view, kind, point(mn[ai]), point(mx[ai]), side, span(AXES[ai]));
   }
 
   // 口袋、長槽、方形凸台
@@ -298,11 +321,11 @@ export function autoDims({ views, features: all, bbox }, { holeTable: useTable =
       link: { type: 'holedia', ids: g.map((x) => x.id) },
     });
   }
-  for (const [i, g] of groups(features.bosses.filter((h) => h.axis), (h) => [h.axis, h.radius].join()).entries()) {
+  for (const [i, g] of groups(features.bosses.filter((h) => h.axis && !shaft?.coaxial(h)), (h) => [h.axis, h.radius].join()).entries()) {
     const view = VIEW_OF_AXIS[g[0].axis];
     lead(`boss:${i}`, view, 'dia', uv(view, g[0].start), g[0].radius, { count: g.length, note: '' });
   }
-  for (const [i, g] of groups(features.fillets.filter((h) => h.axis), (h) => [h.axis, h.radius].join()).entries()) {
+  for (const [i, g] of groups(features.fillets.filter((h) => h.axis && !(!h.internal && shaft?.coaxial(h))), (h) => [h.axis, h.radius].join()).entries()) {
     const view = VIEW_OF_AXIS[g[0].axis];
     const corner = (f) => uv(view, f.point)[0] + uv(view, f.point)[1];
     const first = [...g].sort((a, b) => corner(a) - corner(b))[0];
@@ -331,7 +354,7 @@ export function valueOf(d) {
 export function label(d, o = {}) {
   const s = d.style;
   if (d.kind === 'ang') return `${o.prefix ?? ''}${o.text || `${Number(d.a.toFixed(2))}°`}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? ''}`;
-  const sign = `${d.pitch ? 'PCD ' : ''}${{ dia: '⌀', r: 'R', note: 'C' }[d.kind] || ''}`;
+  const sign = d.dia ? '⌀' : `${d.pitch ? 'PCD ' : ''}${{ dia: '⌀', r: 'R', note: 'C' }[d.kind] || ''}`;
   const count = d.count > 1 ? `${d.count}×` : '';
   const thread = o.thread && d.kind === 'dia' ? `${o.thread}×${THREAD_PITCH[o.thread]}` : null;
   const body = o.text || thread || `${sign}${num(valueOf(d), s)}`;
