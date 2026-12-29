@@ -48,7 +48,7 @@ function toSegments(g) {
 export const detailLetter = (notes, id) => String.fromCharCode(66 + notes.filter((n) => n.type === 'detail').findIndex((n) => n.id === id));
 
 /** 局部放大:n = { view, c, r (模型單位), k (倍率), p (紙面圓心) } */
-export function detailPrims(n, p, geo, v, toPaper, letter, tag, below = 0) {
+export function detailPrims(n, p, geo, v, toPaper, letter, tag, below = 0, shift = [0, 0]) {
   const out = [];
   const scale = v.scale * n.k;
   const map = (q) => [p[0] + (q[0] - n.c[0]) * scale, p[1] + (q[1] - n.c[1]) * scale];
@@ -64,7 +64,8 @@ export function detailPrims(n, p, geo, v, toPaper, letter, tag, below = 0) {
   const src = toPaper(v, n.c);
   const rs = n.r * v.scale;
   out.push({ type: 'circle', c: src, r: rs, layer: 'DIM', ...tag });
-  out.push({ type: 'text', p: [src[0] + rs * 0.75, src[1] + rs * 0.75], text: letter, h: 4, anchor: 'start', rot: 0, layer: 'TEXT', ...tag });
+  // 原處的代號可以單獨拖曳 (不帶 note,才不會整張放大圖一起動)
+  out.push({ type: 'text', p: [src[0] + rs * 0.75 + shift[0], src[1] + rs * 0.75 + shift[1]], text: letter, h: 4, anchor: 'start', rot: 0, layer: 'TEXT', label: `detail:${n.id}` });
   out.push({ type: 'circle', c: p, r: n.r * scale, layer: 'DIM', ...tag });
   const ratio = scale >= 1 ? `${Math.round(scale * 100) / 100}:1` : `1:${Math.round(100 / scale) / 100}`;
   out.push({ type: 'text', p: [p[0], p[1] - n.r * scale - 5 - below], text: `詳圖 ${letter} (${ratio})`, h: 3.5, anchor: 'middle', rot: 0, layer: 'TEXT', ...tag });
