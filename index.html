@@ -9,8 +9,8 @@
   <link rel="icon" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <meta name="theme-color" content="#1c64d9">
-  <script type="module" crossorigin src="./assets/index-BsUBNXaH.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CXJb2OgA.css">
+  <script type="module" crossorigin src="./assets/index-Bs6CjeM0.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DdCp2i3M.css">
 </head>
 <body>
   <header>
@@ -81,6 +81,15 @@
       <div id="canvas">
         <div id="sheet"><p class="empty">開啟 STEP 檔,或按「範例零件」試用。<br>檔案只在您的瀏覽器裡處理,不會上傳。</p></div>
         <div id="dimPanel"></div>
+        <div id="busy" role="status" hidden>
+          <svg viewBox="0 0 120 56" aria-hidden="true">
+            <path class="ext" d="M10 6V50M110 6V50"/>
+            <g class="left"><path d="M10 28H60"/><path class="head" d="M10 28l11-5v10z"/></g>
+            <g class="right"><path d="M60 28H110"/><path class="head" d="M110 28l-11-5v10z"/></g>
+          </svg>
+          <b>標註尺寸中</b>
+          <span id="busyText"></span>
+        </div>
         <span id="hint"></span>
       </div>
     </section>
