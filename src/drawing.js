@@ -482,7 +482,12 @@ export function dimPrims(d, v, o, place = null) {
     const out2 = !drag0(o) && w > span - 5 ? span / 2 + w / 2 + 3.5 : 0;
     const k = slide + out2 * (Math.sign((qb[0] - qa[0]) * t[0] + (qb[1] - qa[1]) * t[1]) || 1);
     const mid = [(qa[0] + qb[0]) / 2 + t[0] * k + n[0] * 1.1, (qa[1] + qb[1]) / 2 + t[1] * k + n[1] * 1.1];
-    if (out2) line(qb, [mid[0] - n[0] * 1.1, mid[1] - n[1] * 1.1]);
+    // 文字超出尺寸線兩端時 (放不下或被使用者拖出去),尺寸線跟著延伸到文字下方
+    const u = [Math.cos(ang), Math.sin(ang)];
+    const at = (mid[0] - qa[0]) * u[0] + (mid[1] - qa[1]) * u[1];
+    const along = (s) => [qa[0] + u[0] * s, qa[1] + u[1] * s];
+    if (at + w / 2 > span + 0.5) line(qb, along(at + w / 2));
+    if (at - w / 2 < -0.5) line(qa, along(at - w / 2));
     put(mid, 'middle', (Math.atan2(t[1], t[0]) * 180) / Math.PI);
     out.push({ type: 'dimdef', kind: d.kind === 'aligned' ? 1 : 0, p13: a, p14: b, p10: qb, mid, angle: d.kind === 'v' ? 90 : 0, text, ...tag });
     return out;
