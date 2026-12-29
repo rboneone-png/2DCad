@@ -127,3 +127,15 @@ aside button.aux { display: block; margin: 4px 0; }
 #modelPanel #parts { margin-top: 6px; }
 svg .preview { stroke: #e6007e; fill: none; pointer-events: none; }
 svg polygon.preview, svg text.preview { fill: #e6007e; stroke: none; }
+/* 作業中動畫:尺寸線由中間往兩端拉開 */
+#busy:not([hidden]) { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: rgb(255 255 255 / .6); pointer-events: none; z-index: 5; animation: busy-in .15s ease-out; }
+#busy svg { width: 160px; fill: none; stroke: #1c64d9; stroke-width: 2.5; }
+#busy .head { fill: #1c64d9; stroke: none; }
+#busy b { color: #1c64d9; font-size: 16px; }
+#busy span { color: #555; font-size: 13px; }
+#busy .left, #busy .right { transform-origin: 60px 28px; animation: busy-stretch 1.1s ease-in-out infinite alternate; }
+@keyframes busy-stretch { from { transform: scaleX(.3); } to { transform: scaleX(1); } }
+@keyframes busy-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #busy .left, #busy .right { animation: busy-in 1.2s ease-in-out infinite alternate; } }
+@media print { #busy { display: none !important; } }

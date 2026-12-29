@@ -1,7 +1,7 @@
 // 修改、復原、自動暫存、載入
 import { app, blankState } from './state.js';
 import { render, viewer } from './render.js';
-import { status, $ } from './dom.js';
+import { status, working, $ } from './dom.js';
 import { call, restart } from './client.js';
 import { DEFAULT_STYLE } from '../units.js';
 import { companyDefaults } from './title.js';
@@ -30,6 +30,7 @@ async function apply(next) {
   const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode, s.autoSection, s.fast]);
   if (geometry(next) === geometry(app.state)) return true;
   app.busy = true;
+  working(true);
   status('計算中…');
   try {
     app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode, auto: next.autoSection, fast: next.fast });
@@ -41,6 +42,7 @@ async function apply(next) {
     return false;
   } finally {
     app.busy = false;
+    working(false);
   }
 }
 export async function history(from, to) {
@@ -74,6 +76,7 @@ window.addEventListener('beforeunload', (e) => {
 export async function load(text, name, saved, fast = Boolean(saved?.fast)) {
   if (app.busy) return;
   app.busy = true;
+  working(true);
   status('讀取中…');
   // 久了顯示經過時間與取消鈕 (真實螺紋等複雜曲面可能要好幾分鐘)
   const began = Date.now();
@@ -125,6 +128,7 @@ export async function load(text, name, saved, fast = Boolean(saved?.fast)) {
     $('#cancel').hidden = true;
     $('#fast').hidden = true;
     app.busy = false;
+    working(false);
   }
   if (retry) await load(text, name, saved, true);
 }
