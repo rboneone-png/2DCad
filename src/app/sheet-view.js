@@ -1,4 +1,5 @@
 // 由目前狀態畫出圖紙
+import { moveDims } from '../hideview.js';
 import { app } from './state.js';
 import { autoDims, sheet } from '../drawing.js';
 import { isOnGeometry, snapData } from '../snap.js';
@@ -12,7 +13,10 @@ function currentDims() {
   const auto = autoDims(app.snap, { holeTable: app.state.holeTable, style: app.state.dimStyle });
   // 手動尺寸跟著所指的特徵;找不到原本指的東西、端點又不在圖形上時,以橘色提醒
   const manual = app.state.manual.map((m) => followManual(m, app.snap, dataOf(m.view)));
-  return [...auto, ...manual];
+  // 刪除的視圖上的尺寸改標到其他視圖
+  const out = moveDims([...auto, ...manual].map((d) => ({ ...d, style: app.state.dimStyle })), app.state.hiddenViews || [], app.snap.views);
+  app.unplaced = out.unplaced;
+  return out.dims;
 }
 // 引線指到的點若已不在圖形上 (模型改過),以橘色提醒
 function currentNotes() {
@@ -34,7 +38,7 @@ export function ownNote(s, id) {
 }
 export function renderSheet() {
   app.dims = currentDims();
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale });
+  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced });
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));

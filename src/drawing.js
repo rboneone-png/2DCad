@@ -96,7 +96,7 @@ function dimDepth(dims) {
 /** 版面上已有東西的矩形,自動放大圖要避開 */
 function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo, extra }) {
   const { W, H } = L;
-  const out = Object.entries(L.views).map(([name, v]) => {
+  const out = Object.entries(L.views).filter(([, v]) => !v.off).map(([name, v]) => {
     const pad = (side) => (name === 'iso' ? 3 : (depth[name]?.[side] || 0) + 12);
     const label = name === 'iso' ? 3 : Math.max(26, pad('bottom'));
     return [v.x - pad('left'), v.y - label, v.x + v.w * v.scale + pad('right'), v.y + v.h * v.scale + pad('top')];
@@ -115,7 +115,7 @@ export const toPaper = (v, [u, w]) => [v.x + (u - v.lo[0]) * v.scale, v.y + (w -
  * 延伸線要接到實際圖形上:在量測座標 (i) 相同的圖形點中,挑最靠近尺寸線那一側的點。
  * 實線優先,沒有才用虛線;都找不到就維持原點。
  */
-function attach(geo, p, i, side) {
+export function attach(geo, p, i, side) {
   const j = 1 - i;
   const sign = side === 'b' || side === 'l' ? 1 : -1;
   for (const list of [geo.visible, geo.hidden]) {
@@ -356,7 +356,7 @@ export function valueOf(d) {
 export function label(d, o = {}) {
   const s = d.style;
   if (d.kind === 'ang') return `${o.prefix ?? ''}${o.text || `${Number(d.a.toFixed(2))}°`}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? ''}`;
-  const sign = d.dia ? '⌀' : `${d.pitch ? 'PCD ' : ''}${{ dia: '⌀', r: 'R', note: 'C' }[d.kind] || ''}`;
+  const sign = d.dia ? `${d.pitch ? 'PCD ' : ''}⌀` : `${d.pitch ? 'PCD ' : ''}${{ dia: '⌀', r: 'R', note: 'C' }[d.kind] || ''}`;
   const count = d.count > 1 ? `${d.count}×` : '';
   const thread = o.thread && d.kind === 'dia' ? `${o.thread}×${THREAD_PITCH[o.thread]}` : null;
   const body = o.text || thread || `${sign}${num(valueOf(d), s)}`;
@@ -533,7 +533,7 @@ export function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {} }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [] }) {
   const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
@@ -542,9 +542,12 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const depth = dimDepth(dims.filter((d) => !overrides[d.id]?.deleted));
   const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, viewScale);
   shiftViews(L.views, offsets);
+  // 刪除的視圖仍保留位置 (投影對齊用),只是不畫
+  for (const name of hidden) if (L.views[name]) L.views[name].off = true;
   const prims = [];
   const noHidden = style?.hideAsm && features?.parts?.length > 1;
   for (const [name, v] of Object.entries(L.views)) {
+    if (v.off) continue;
     const start = prims.length;
     for (const [list, layer] of [[noHidden ? [] : views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
       for (const g of list) {
@@ -575,10 +578,10 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       prims.push(...all.filter((p) => !within(p)), ...inside.filter(within));
     }
   }
-  if (section) prims.push(...cutLine(section, L.views.top, toPaper, L.views.front, depth));
+  if (section && !L.views.top.off && !L.views[{ y: 'front', x: 'right', z: 'top' }[section.axis]].off) prims.push(...cutLine(section, L.views.top, toPaper, L.views.front, depth));
 
   const { W, H } = L;
-  const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view]).map((d) => ({ ...d, style }));
+  const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view] && !L.views[d.view].off).map((d) => ({ ...d, style }));
   // 局部放大:自動產生的放大圖,會把圈內太小的尺寸搬過去
   // 一般公差表:標題欄左邊放得下就放左邊,否則放在標題欄上方
   const tol = style?.tolTable ? toleranceClass(title.tolerance) : null;
@@ -588,7 +591,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     ? autoDetails(visible, L, occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo, extra: tolAt && [tolAt[0], tolAt[1], tolAt[0] + TOL_WIDTH, tolAt[1] + TOL_HEIGHT] }),
       (id) => overrides[id]?.deleted || notes.some((n) => n.id === id))
     : [];
-  const details = [...notes.filter((n) => n.type === 'detail'), ...auto];
+  const details = [...notes.filter((n) => n.type === 'detail'), ...auto].filter((n) => !L.views[n.view]?.off);
   const moved = new Map();
   for (const n of details) if (n.auto && L.views[n.view]) for (const d of movedDims(n, visible, L.scale)) if (!moved.has(d.id)) moved.set(d.id, n);
   const boxes = [];
@@ -614,7 +617,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       if (face) put(auxPrims(n, p, face, L.scale, L.views, toPaper, auxLetter(notes, n.id), { note: n.id }, (v) => num(v, style)));
       continue;
     }
-    const tip = n.tip && L.views[n.tip.view] ? toPaper(L.views[n.tip.view], n.tip.uv) : null;
+    const tip = n.tip && L.views[n.tip.view] && !L.views[n.tip.view].off ? toPaper(L.views[n.tip.view], n.tip.uv) : null;
     put(notePrims(n, p, tip, { note: n.id, stale: n.stale }));
   }
   // 孔編號先放,引線標註才會避開
@@ -623,7 +626,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const mirrors = new Set();
   for (const d of visible) {
     const v = L.views[d.view];
-    if (d.pitch) prims.push({ type: 'circle', c: toPaper(v, d.c), r: d.r * v.scale, layer: 'CENTER', dim: d.id });
+    if (d.pitch && d.c) prims.push({ type: 'circle', c: toPaper(v, d.c), r: d.r * v.scale, layer: 'CENTER', dim: d.id });
     const key = d.mirror && `${d.view}:${d.mirror.i}`;
     if (!key || mirrors.has(key)) continue;
     mirrors.add(key);
@@ -656,8 +659,10 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     }
   }
 
-  if (rows.length) prims.push(...bomTable(rows, W, H), ...balloons(rows, L.views.iso, toPaper, offsets));
+  if (rows.length) prims.push(...bomTable(rows, W, H), ...(L.views.iso.off ? [] : balloons(rows, L.views.iso, toPaper, offsets)));
   if (holes.length) prims.push(...holeTable(holes, W, H - 10 - bomHeight, H));
+
+  if (unplaced.length) prims.push({ type: 'text', p: [14, 14], text: `其他尺寸: ${unplaced.join('、')}`, h: 3.5, anchor: 'start', rot: 0, layer: 'TEXT' });
 
   if (revisions.length) prims.push(...revisionTable(revisions, H));
   if (tolAt) prims.push(...toleranceTable(tol, ...tolAt));
@@ -696,6 +701,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   text([x + 92, 13], title.date || '-', 3);
   const cutName = section && { y: 'front', x: 'right', z: 'top' }[section.axis];
   for (const [name, v] of Object.entries(L.views)) {
+    if (v.off) continue;
     // 下排視圖的名稱在下方,上排在頂端
     let y = v.y < H / 2 && name !== 'iso' ? v.y - Math.max(21, (depth[name]?.bottom || 0) + 7) : H - 15;
     if (angle === 'first' && (name === 'front' || name === 'right')) y = H - 15;

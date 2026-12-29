@@ -6,6 +6,7 @@ import { exportParts } from './export.js';
 import { AXES, SCALES, fmt, ratio } from '../drawing.js';
 import { lengthInput, addStep, holeOp, moveOps } from './dim-panel.js';
 import { num } from '../units.js';
+import { ORTHO } from '../hideview.js';
 import { addAux } from './interact.js';
 import { viewer } from './render.js';
 
@@ -18,7 +19,7 @@ export function renderModelPanel() {
   panel.replaceChildren();
   for (const w of new Set(warnings)) panel.append(el('p', { className: 'warn', textContent: w }));
   if (app.snap.fast) panel.append(el('p', { className: 'warn', id: 'fastNote', textContent: '快速模式:線條是網格近似,圓弧以折線表示,且不自動剖面。' }));
-  panel.append(styleBox(), scaleBox());
+  panel.append(styleBox(), viewList(), scaleBox());
 
   if (app.drawn.rows.length) {
     panel.append(el('h3', { textContent: `零件表 (${features.parts.length} 件)` }), el('p', { className: 'note', textContent: '組合件只能檢視與標註,不能修改模型。' }));
@@ -118,6 +119,26 @@ export function renderModelPanel() {
     panel.append(box);
   });
 }
+/** 刪除 / 還原視圖;刪除的視圖上的尺寸改標到其他視圖 */
+function viewList() {
+  const hidden = app.state.hiddenViews || [];
+  const box = el('div', { id: 'viewList' }, el('h3', { textContent: '視圖' }));
+  for (const [name, title] of [['front', '前視圖'], ['top', '上視圖'], ['right', '右視圖'], ['iso', '立體圖']]) {
+    const off = hidden.includes(name);
+    const button = el('button', { textContent: off ? '還原' : '刪除', id: `view-${name}` });
+    button.disabled = !off && ORTHO.includes(name) && ORTHO.filter((v) => !hidden.includes(v)).length === 1;
+    button.onclick = () => {
+      // 換了視圖的尺寸,原本拖曳的位置不適用
+      const ids = app.dims.filter((d) => d.view === name || d.moved).map((d) => d.id);
+      commit((s) => {
+        for (const id of ids) if (s.overrides[id]?.drag) s.overrides[id] = { ...s.overrides[id], drag: undefined };
+        s.hiddenViews = off ? hidden.filter((v) => v !== name) : [...hidden, name];
+      });
+    };
+    box.append(el('label', {}, off ? `${title} (已刪除)` : title, button));
+  }
+  return box;
+}
 /** 視圖比例:三視圖連動,立體圖獨立 */
 function scaleBox() {
   const box = el('div', { id: 'scaleBox' }, el('h3', { textContent: '視圖比例' }));
@@ -130,7 +151,7 @@ function scaleBox() {
     }));
     box.append(el('label', {}, name, n));
   }
-  const spill = Object.values(views).some((v) => v.x < 10 || v.y < 10 || v.x + v.w * v.scale > W - 10 || v.y + v.h * v.scale > H - 10);
+  const spill = Object.values(views).some((v) => !v.off && (v.x < 10 || v.y < 10 || v.x + v.w * v.scale > W - 10 || v.y + v.h * v.scale > H - 10));
   if (spill) box.append(el('p', { className: 'warn', textContent: '視圖超出圖框,請改小比例、拖曳視圖或換大一號圖紙。' }));
   return box;
 }
