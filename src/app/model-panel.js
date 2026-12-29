@@ -3,7 +3,7 @@ import { app } from './state.js';
 import { $, el } from './dom.js';
 import { commit } from './session.js';
 import { exportParts } from './export.js';
-import { AXES, fmt } from '../drawing.js';
+import { AXES, SCALES, fmt, ratio } from '../drawing.js';
 import { lengthInput, addStep, holeOp, moveOps } from './dim-panel.js';
 import { num } from '../units.js';
 import { addAux } from './interact.js';
@@ -18,7 +18,7 @@ export function renderModelPanel() {
   panel.replaceChildren();
   for (const w of new Set(warnings)) panel.append(el('p', { className: 'warn', textContent: w }));
   if (app.snap.fast) panel.append(el('p', { className: 'warn', id: 'fastNote', textContent: '快速模式:線條是網格近似,圓弧以折線表示,且不自動剖面。' }));
-  panel.append(styleBox());
+  panel.append(styleBox(), scaleBox());
 
   if (app.drawn.rows.length) {
     panel.append(el('h3', { textContent: `零件表 (${features.parts.length} 件)` }), el('p', { className: 'note', textContent: '組合件只能檢視與標註,不能修改模型。' }));
@@ -117,6 +117,22 @@ export function renderModelPanel() {
     }
     panel.append(box);
   });
+}
+/** 視圖比例:三視圖連動,立體圖獨立 */
+function scaleBox() {
+  const box = el('div', { id: 'scaleBox' }, el('h3', { textContent: '視圖比例' }));
+  const { views, W, H } = app.drawn;
+  for (const [key, name, view] of [['main', '三視圖 (連動)', views.front], ['iso', '立體圖', views.iso]]) {
+    const value = app.state.viewScale?.[key] || 0;
+    const n = el('select', { id: `scale-${key}` }, ...[0, ...SCALES].map((s) => el('option', { value: s, textContent: s ? ratio(s) : `自動${value ? '' : ` (${ratio(Math.round(view.scale * 100) / 100)})`}`, selected: s === value })));
+    n.addEventListener('change', () => commit((s) => {
+      s.viewScale = { ...s.viewScale, [key]: Number(n.value) || null };
+    }));
+    box.append(el('label', {}, name, n));
+  }
+  const spill = Object.values(views).some((v) => v.x < 10 || v.y < 10 || v.x + v.w * v.scale > W - 10 || v.y + v.h * v.scale > H - 10);
+  if (spill) box.append(el('p', { className: 'warn', textContent: '視圖超出圖框,請改小比例、拖曳視圖或換大一號圖紙。' }));
+  return box;
 }
 /** 標註樣式:字高、小數位、單位、標法,以及快速模式 */
 function styleBox() {

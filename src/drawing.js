@@ -10,12 +10,13 @@ import { autoDetails, movedDims } from './autodetail.js';
 import { turned } from './turned.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
-const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
+export const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
 export const VIEW_AXES = { front: [0, 2], top: [0, 1], right: [1, 2] };
 export const AXES = ['x', 'y', 'z'];
 const VIEW_OF_AXIS = { z: 'top', y: 'front', x: 'right' };
 const NAMES = { front: '前視圖', top: '上視圖', right: '右視圖', iso: '立體圖' };
 export const fmt = (v) => String(Math.round(v * 100) / 100 || 0);
+export const ratio = (s) => (s >= 1 ? `${fmt(s)}:1` : `1:${fmt(1 / s)}`);
 const uniq = (a) => a.filter((v, i) => a.findIndex((w) => Math.abs(w - v) < 1e-3) === i);
 
 export function extent(geo) {
@@ -29,7 +30,7 @@ export function extent(geo) {
   return { lo, hi, w: hi[0] - lo[0], h: hi[1] - lo[1] };
 }
 
-export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 0, depth = {}) {
+export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 0, depth = {}, custom = {}) {
   const [W, H] = PAPERS[paper];
   const e = Object.fromEntries(Object.entries(views).map(([k, g]) => [k, extent(g)]));
   const first = angle === 'first';
@@ -40,7 +41,8 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const gap = Math.max(38, first ? deep('front', 'left') + 16 : 0, first ? 0 : deep('top', 'right') + 8);
   const fitW = (W - left - gap - 40) / Math.max(e.front.w + e.right.w, 1e-6);
   const fitH = (H - bottom - gap - 40 - topReserve) / Math.max(e.front.h + e.top.h, 1e-6);
-  const scale = SCALES.find((s) => s <= Math.min(fitW, fitH)) ?? SCALES.at(-1);
+  // 三視圖要投影對齊,只能共用一個比例;立體圖可以另外指定
+  const scale = custom.main || (SCALES.find((s) => s <= Math.min(fitW, fitH)) ?? SCALES.at(-1));
   const at = (name, x, y, s = scale) => ({ name, x, y, scale: s, ...e[name] });
   let front;
   let top;
@@ -60,7 +62,7 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const x0 = first ? front.x + front.w * scale + gap : Math.max(right.x, top.x + top.w * scale + deep('top', 'right') + 6);
   const y0 = first ? front.y : top.y;
   const box = [x0, y0, W - 15, Math.max(y0 + 30, H - 18 - reserve)];
-  const isoScale = Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
+  const isoScale = custom.iso || Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
   const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, (box[1] + box[3] - e.iso.h * isoScale) / 2, isoScale);
   return { W, H, scale, views: { front, top, right, iso } };
 }
@@ -526,14 +528,14 @@ export function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {} }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {} }) {
   const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
   const tableHeight = holes.length ? holeTableSize(holes.length, PAPERS[paper][1]).height + 2 : 0;
   const revisions = revisionRows(title.revisions);
   const depth = dimDepth(dims.filter((d) => !overrides[d.id]?.deleted));
-  const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth);
+  const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, viewScale);
   shiftViews(L.views, offsets);
   const prims = [];
   const noHidden = style?.hideAsm && features?.parts?.length > 1;
@@ -668,7 +670,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   text([x + 4, 26.5], title.name || '-', 4);
   text([x + 2, 19], '材料', 2.5);
   text([x + 4, 12.5], title.material || '-', 3.5);
-  text([x + 82, 33], `比例 ${L.scale >= 1 ? `${fmt(L.scale)}:1` : `1:${fmt(1 / L.scale)}`}    單位 ${style?.unit || 'mm'}    ${paper}`, 3);
+  text([x + 82, 33], `比例 ${ratio(L.scale)}    單位 ${style?.unit || 'mm'}    ${paper}`, 3);
   text([x + 82, 27], angle === 'first' ? '第一角法' : '第三角法', 3);
   if (title.company || title.logo) {
     rect(x - 50, 10, x, 50);
@@ -698,7 +700,9 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     // 固定在頂端的名稱要跟著視圖上下移動 (其餘已隨 v.y 移動)
     if (name === 'iso' || y === H - 15) y += v.dy || 0;
     const [dx, dy] = offsets[`label:${name}`] || [0, 0]; // 使用者拖曳名稱
-    text([v.x + (v.w * v.scale) / 2 + dx, y + dy], name === cutName ? '剖面 A-A' : NAMES[name], 3, 'middle');
+    // 比例和標題欄不同的視圖要另外註明
+    const own = name === 'iso' && viewScale.iso ? ` (${ratio(v.scale)})` : '';
+    text([v.x + (v.w * v.scale) / 2 + dx, y + dy], `${name === cutName ? '剖面 A-A' : NAMES[name]}${own}`, 3, 'middle');
     prims.at(-1).label = name;
   }
   return { ...L, prims, rows, details };
