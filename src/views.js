@@ -193,7 +193,7 @@ export function holeTable(list, W, top, H) {
 
 export function holeTags(list, views, toPaper) {
   const used = new Map();
-  return list.map((r) => {
+  return list.filter((r) => !views[r.view].off).map((r) => {
     const v = views[r.view];
     const [a, b] = VIEW_AXES[r.view];
     const c = toPaper(v, [r.hole.start[a], r.hole.start[b]]);
@@ -328,7 +328,7 @@ export function auxPrims(n, p, face, scale, views, toPaper, letter, tag, f) {
   text([p[0], y0 - 15], `輔助視圖 ${letter} (傾斜 ${fmt(face.tilt)}°)`, 3.5);
   // 在看得到斜面傾角的視圖上畫觀察方向箭頭
   const axis = ['x', 'y', 'z'][face.normal.findIndex((v) => Math.abs(v) < 1e-6)];
-  if (axis) {
+  if (axis && !views[ARROW_VIEW[axis][0]].off) {
     const [name, i, j] = ARROW_VIEW[axis];
     const v = views[name];
     const c = toPaper(v, [face.center[i], face.center[j]]);

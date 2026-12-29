@@ -37,6 +37,7 @@ export function centerlines(features, views, toPaper) {
     if (!f.axis) continue;
     for (const [name, [i, j]] of Object.entries(VIEW_AXES)) {
       const v = views[name];
+      if (v.off) continue;
       const at = (p) => toPaper(v, [p[i], p[j]]);
       if (NORMAL[name] === f.axis) {
         const [x, y] = at(f.start);

@@ -28,6 +28,7 @@ function locate(e) {
     if (picks.length && picks[0].view !== name) continue;
     if (draft && draft.view !== name) continue;
     const v = app.drawn.views[name];
+    if (v.off) continue;
     const q = [(paper[0] - v.x) / v.scale + v.lo[0], (paper[1] - v.y) / v.scale + v.lo[1]];
     let hit;
     if (mode === 'dia' || mode === 'r') {
