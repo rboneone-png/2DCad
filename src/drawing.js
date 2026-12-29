@@ -607,7 +607,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     if (v) {
       // 名稱放在搬過來的尺寸下面
       const under = visible.filter((d) => moved.get(d.id) === n && d.kind === 'h' && d.out < 0).length;
-      put(detailPrims(n, n.p, views[n.view], v, toPaper, detailLetter(details, n.id), { note: n.id }, under ? under * 7 + 2 : 0));
+      put(detailPrims(n, n.p, views[n.view], v, toPaper, detailLetter(details, n.id), { note: n.id }, under ? under * 7 + 2 : 0, offsets[`label:detail:${n.id}`]));
     }
   }
   for (const n of notes.filter((x) => x.type !== 'detail')) {
