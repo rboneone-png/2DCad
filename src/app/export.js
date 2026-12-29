@@ -1,5 +1,5 @@
 // 匯出與批次處理
-import { el, $, status } from './dom.js';
+import { el, $, status, working } from './dom.js';
 import { app } from './state.js';
 import { toDxf } from '../dxf.js';
 import { call } from './client.js';
@@ -45,6 +45,7 @@ const exportFiles = async (s, name) => [
 export async function exportParts() {
   if (app.busy) return;
   app.busy = true;
+  working(true);
   const out = [];
   const sheets = [];
   const used = new Set();
@@ -70,6 +71,7 @@ export async function exportParts() {
     status(e.message, true);
   } finally {
     app.busy = false;
+    working(false);
   }
 }
 // ---- 批次處理:多個 STEP → DXF、SVG、PDF,打包成 ZIP ----
@@ -96,6 +98,7 @@ $('#batch').addEventListener('change', async () => {
   const failed = [];
   const used = new Set();
   const settings = app.state;
+  working(true);
   for (const [i, file] of files.entries()) {
     status(`批次處理 ${i + 1}/${files.length}…`);
     let name = file.name.replace(/\.(step|stp)$/i, '');
@@ -119,6 +122,7 @@ $('#batch').addEventListener('change', async () => {
     }
   }
   temp?.terminate();
+  working(false);
   if (failed.length) out.push({ name: '失敗清單.txt', text: failed.join('\n') });
   download(zip(out), '2dcad-batch.zip', 'application/zip');
   status(`批次完成:${files.length - failed.length} 個成功${failed.length ? `,${failed.length} 個失敗` : ''}`, failed.length > 0);
