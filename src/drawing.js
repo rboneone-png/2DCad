@@ -1,5 +1,6 @@
 // 第三角法工程圖:版面、自動標註、輸出成線段/圓/文字等圖元 (單位: 紙面 mm, y 向上)
 import { textWidth, textBox, overlapArea, centerlines, threadArcs, notePrims, THREAD_PITCH } from './annot.js';
+import { redundant } from './redundant.js';
 
 import { hatch, detailPrims, detailLetter, cutLine, bomRows, bomTable, balloons, BOM_ROW, holeRows, holeTableSize, holeTable, holeTags, sectionAt, revisionRows, revisionTable, auxPrims, auxLetter } from './views.js';
 import { fitText } from './fits.js';
@@ -435,7 +436,9 @@ export function autoDims({ views, features: all, bbox }, { holeTable: useTable =
     const view = VIEW_OF_AXIS[g[0].axis];
     lead(`chm:${i}`, view, 'note', uv(view, g[0].point), 0, { count: g.length, size: g[0].size, link: { type: 'chamfer', points: g.map((f) => f.point), size: g[0].size } });
   }
-  return dims;
+  // 可由其他尺寸推得的 (尺寸鏈封閉) 標成參考尺寸,不讓自動圖面一開始就重複定義
+  const extra = redundant(dims);
+  return dims.map((d) => (extra.has(d.id) ? { ...d, ref: true } : d));
 }
 
 export function valueOf(d) {
@@ -630,7 +633,7 @@ export function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [], lines = [] }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [], lines = [], page = null, cuts = null }) {
   const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
@@ -641,9 +644,10 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const aligned = {};
   const free = [];
   // 投影視圖與剖面跟著主視圖放;其餘對齊前視圖或找空位
-  const tied = (v) => v.kind === 'proj' || v.kind === 'section';
+  // loose = 主視圖不在同一頁,改成自由擺放
+  const tied = (v) => !v.loose && (v.kind === 'proj' || v.kind === 'section');
   for (const x of extras.filter((v) => !tied(v))) {
-    if (['left', 'bottom', 'back'].includes(x.kind) && !aligned[x.kind]) aligned[x.kind] = x;
+    if (!x.loose && ['left', 'bottom', 'back'].includes(x.kind) && !aligned[x.kind]) aligned[x.kind] = x;
     else free.push(x);
   }
   const sizes = Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, extent(x.geo)]));
@@ -788,10 +792,11 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     if (v && !v.off) prims.push({ type: 'line', a: toPaper(v, l.p1), b: toPaper(v, l.p2), layer: 'REF', ref: l.id, view: undefined });
   }
   // 自訂剖面的剖切線
-  for (const x of extras.filter((v) => v.kind === 'section')) {
+  // cuts = 這一頁要畫剖切線的剖面 (剖面本身可能放在別頁)
+  for (const x of cuts || extras.filter((v) => v.kind === 'section')) {
     const P = L.views[x.parent];
-    const map = viewMap(x.parent, extras);
-    if (!P || P.off || !map || !L.views[x.id]) continue;
+    const map = viewMap(x.parent, cuts || extras);
+    if (!P || P.off || !map || (!cuts && !L.views[x.id])) continue;
     const k = VIEW_AXES[map.view].indexOf(AXES.indexOf(x.axis));
     if (k < 0) continue;
     const j = map.swap ? 1 - k : k;
@@ -897,9 +902,17 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   line([x, 24], [W - 10, 24]);
   line([x + 80, 10], [x + 80, 38]);
   text([x + 2, 33], '品名', 2.5);
-  text([x + 4, 26.5], title.name || '-', 4);
+  // 太長的文字先縮小字高,再截短,不超出欄位
+  const fit = (p, value, h, width) => {
+    let t = String(value || '-');
+    const size = Math.max(2.2, Math.min(h, (h * width) / textWidth(t, h)));
+    while (t.length > 1 && textWidth(t, size) > width) t = `${t.slice(0, -2)}…`;
+    text(p, t, size);
+  };
+  fit([x + 4, 26.5], title.name, 4, 74);
+  if (page && page.total > 1) text([x + 118, 27], `第 ${page.no} / ${page.total} 頁`, 3);
   text([x + 2, 19], '材料', 2.5);
-  text([x + 4, 12.5], title.material || '-', 3.5);
+  fit([x + 4, 12.5], title.material, 3.5, 74);
   text([x + 82, 33], `比例 ${ratio(L.scale)}    單位 ${style?.unit || 'mm'}    ${paper}`, 3);
   text([x + 82, 27], angle === 'first' ? '第一角法' : '第三角法', 3);
   if (title.company || title.logo) {
@@ -910,13 +923,13 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     text([x - 25, 13.5], company, 3.5, 'middle');
   }
   text([x + 82, 19], '繪圖', 2.5);
-  text([x + 92, 19], title.author || '-', 3);
+  fit([x + 92, 19], title.author, 3, 46);
   rect(x, 38, W - 10, 50);
   line([x + 80, 38], [x + 80, 50]);
   text([x + 2, 45.5], '通用公差', 2.5);
-  text([x + 4, 40.5], title.tolerance || '-', 3.5);
+  fit([x + 4, 40.5], title.tolerance, 3.5, 74);
   text([x + 82, 45.5], '表面處理', 2.5);
-  text([x + 84, 40.5], title.finish || '-', 3.5);
+  fit([x + 84, 40.5], title.finish, 3.5, 54);
   text([x + 82, 13], '日期', 2.5);
   text([x + 92, 13], title.date || '-', 3);
   const cutName = section && { y: 'front', x: 'right', z: 'top' }[section.axis];
@@ -938,5 +951,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     text([v.x + (v.w * v.scale) / 2 + dx, y + dy], `${name === cutName ? '剖面 A-A' : titles[name] || NAMES[name]}${own}`, 3, 'middle');
     prims.at(-1).label = name;
   }
-  return { ...L, prims, rows, details, depth };
+  // 放不下 (找不到不重疊位置) 的新增視圖,提示使用者移到別頁
+  const crowded = [...free.filter((_, i) => !spots[i].at), ...extras.filter((x) => places.get(x.id)?.clear === false)].map((x) => x.id);
+  return { ...L, prims, rows, details, depth, crowded };
 }

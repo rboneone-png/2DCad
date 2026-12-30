@@ -29,6 +29,7 @@
       <button id="dxf" data-need>匯出 DXF</button>
       <button id="stp" data-need>匯出 STEP</button>
     </div>
+    <button id="helpButton" popovertarget="help">說明</button>
     <button id="restore" class="primary" hidden></button>
     <span class="sep"></span>
     <button id="undo" title="Ctrl+Z">復原</button>
@@ -40,6 +41,39 @@
     <button id="fast" hidden title="改用近似投影,複雜零件只要幾秒">改用快速模式</button>
     <span id="status">載入 CAD 核心中…</span>
   </header>
+  <div id="help" popover>
+    <div class="panelHead"><h3>操作說明</h3><button popovertarget="help" popovertargetaction="hide">關閉</button></div>
+    <h4>開始</h4>
+    <ul>
+      <li>按「開啟 STEP」或「範例零件」,尺寸會自動標好。</li>
+      <li>圖面:滾輪或兩指縮放,拖空白處平移,「全圖」看整張。</li>
+    </ul>
+    <h4>尺寸 (「尺寸」分頁)</h4>
+    <ul>
+      <li>線性/斜向:點一條線,或點兩個點,再點一下放置尺寸線。</li>
+      <li>直徑/半徑:點圓或圓弧。</li>
+      <li>點尺寸可改公差、改 3D 模型、箭頭反向或刪除;拖曳可移動。</li>
+      <li>紅色 = 重複定義或手動改過文字;橘色 = 模型改過,位置要檢查。</li>
+    </ul>
+    <h4>參考線</h4>
+    <ul>
+      <li>按「參考線」,點起點和終點 (手機可按住拖曳)。</li>
+      <li>拖線中間移動,拖端點改長度;點線可輸入長度、角度。</li>
+    </ul>
+    <h4>視圖 (「圖面」分頁與右側面板)</h4>
+    <ul>
+      <li>投影視圖:點主視圖,往要投影的方向移動,再點一下。</li>
+      <li>剖面視圖:點剖切線起點,拉出方向點一下,再點放置位置。</li>
+      <li>自訂角度視圖只能標兩點實長。</li>
+      <li>視圖太擠時,在右側面板把新增的視圖移到第 2 頁;PDF 會包含全部頁面。</li>
+    </ul>
+    <h4>存檔與匯出</h4>
+    <ul>
+      <li>「檔案 → 存專案」保留所有修改;「匯出」有 PDF、DXF、STEP、列印。</li>
+      <li>DXF 與列印只含目前這一頁。</li>
+      <li>沒有跳出選資料夾視窗:瀏覽器設定 → 下載 → 開啟「下載前詢問儲存位置」。</li>
+    </ul>
+  </div>
   <main>
     <section id="board">
       <div id="tools">
@@ -92,6 +126,7 @@
           <b>標註尺寸中</b>
           <span id="busyText"></span>
         </div>
+        <nav id="pages" hidden></nav>
         <span id="hint"></span>
         <button id="cancelMode" hidden>取消</button>
       </div>

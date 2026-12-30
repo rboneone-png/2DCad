@@ -10,6 +10,7 @@ import { num } from '../units.js';
 import { dataOf, modelData, renderSheet, findNote, ownNote } from './sheet-view.js';
 import { attachDim, shift, stretch } from '../reflines.js';
 import { isOblique, vertices, projectPoint } from '../oblique.js';
+import { addView } from './add-view.js';
 import { $, status, $$ } from './dom.js';
 import { toPaper, valueOf, dimPrims } from '../drawing.js';
 import { lineOrPoint, toLine, betweenLines, placeDim } from '../place.js';
@@ -225,7 +226,7 @@ async function confirmProjected(e) {
   }
   setMode(null);
   const view = { id: `x${Date.now().toString(36)}`, kind: 'proj', parent, sx: a.sx, sy: a.sy, off: a.off, ...a.spec };
-  await commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
+  await commit((s) => addView(s, view));
 }
 // ---- 自訂剖面:點兩點畫剖切線 (水平或垂直),再移到要放的位置點一下 ----
 let cut = null; // { parent, a: 第一點, plane: {axis, at}, geo, at: 放置預覽, cursor }
@@ -288,7 +289,7 @@ async function confirmCut(e) {
   if (!a) return;
   const view = { id: `x${Date.now().toString(36)}`, kind: 'section', parent: cut.parent, axis: cut.plane.axis, at: cut.plane.at, sx: a.sx, sy: a.sy, off: a.off };
   setMode(null);
-  await commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
+  await commit((s) => addView(s, view));
 }
 function drawCut(layer) {
   const H = app.drawn.H;
@@ -655,11 +656,11 @@ export async function addAux(face) {
   const right = app.drawn.views.right;
   const p = [Math.min(right.x + right.w * right.scale + 45, app.drawn.W - 50), app.drawn.H / 2];
   app.selected = id;
-  await commit((s) => s.notes.push({ id, type: 'aux', key: face.key, p }));
+  await commit((s) => s.notes.push({ id, type: 'aux', key: face.key, p, ...(app.page > 1 && { page: app.page }) }));
 }
 async function addNote(p) {
   const id = `t${Date.now().toString(36)}`;
-  const note = { id, type: mode, p, ...NOTE_MODES[mode].make(), ...(pendingTip ? { tip: pendingTip } : {}) };
+  const note = { id, type: mode, p, ...NOTE_MODES[mode].make(), ...(pendingTip ? { tip: pendingTip } : {}), ...(app.page > 1 && { page: app.page }) };
   setMode(null);
   app.selected = id;
   await commit((s) => s.notes.push(note));
