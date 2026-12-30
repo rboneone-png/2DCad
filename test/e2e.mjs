@@ -313,6 +313,11 @@ await page.evaluate(() => { window.showSaveFilePicker = async () => { throw new 
 await reveal('#dxf');
 await page.click('#dxf');
 await page.waitForFunction(() => document.querySelector('#status').textContent === '已取消儲存');
+// 開不了視窗時改用下載,並說明原因
+await page.evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException('', 'SecurityError'); }; });
+await reveal('#save');
+await page.click('#save');
+await page.waitForFunction(() => /SecurityError.*下載/.test(document.querySelector('#status').textContent));
 const phone = await browser.newPage({ ...devices['Pixel 7'] });
 await phone.goto(url);
 await phone.tap('#sample');

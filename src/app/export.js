@@ -15,7 +15,8 @@ import { saveFile, saveLater } from './save.js';
 /** 存檔並在狀態列回報結果 */
 async function save(name, produce) {
   try {
-    if (await saveFile(name, produce)) status(`已儲存 ${name}`);
+    const done = await saveFile(name, produce);
+    if (done) status(done);
   } catch (e) {
     status(`儲存失敗:${e.message}`, true);
   }
