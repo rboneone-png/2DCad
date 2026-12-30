@@ -28,9 +28,10 @@ $('#sample').onclick = () => load(null, '範例零件');
 $('#save').onclick = async () => {
   const name = `${app.fileName}.2dcad.json`;
   try {
-    if (!(await saveFile(name, () => JSON.stringify(projectData())))) return;
+    const done = await saveFile(name, () => JSON.stringify(projectData()));
+    if (!done) return;
     app.dirty = false;
-    status(`已儲存 ${name}`);
+    status(done);
   } catch (e) {
     status(`儲存失敗:${e.message}`, true);
   }
