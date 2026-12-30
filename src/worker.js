@@ -55,6 +55,8 @@ const commands = {
     const solid = model.current.shape.solids[index];
     return new Model(solid.clone()).snapshot([], null, 0, auto, fast);
   },
+  // 投影視圖的預覽
+  project: ({ view, fast }) => project(model.current.shape, direction(view), fast),
   step: async () => ({ text: await model.current.shape.blobSTEP().text() }),
 };
 

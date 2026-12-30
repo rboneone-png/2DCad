@@ -1,4 +1,7 @@
 // 鎖點、標註、拖曳與手勢
+import { extent } from '../drawing.js';
+import { parentSpec, projectedSpec, namedView, projectedTitle, placeProjected, aim, spaced } from '../projected.js';
+import { call } from './client.js';
 import { app } from './state.js';
 import { findCurve, findSnap, SNAP_NAMES } from '../snap.js';
 import { dataOf, renderSheet, findNote, ownNote } from './sheet-view.js';
@@ -53,6 +56,7 @@ export function drawOverlay() {
   if (!layer) return;
   layer.replaceChildren();
   if (!mode) return;
+  if (mode === 'proj') { drawProjected(layer); return; }
   const u = gestures.unit();
   const screen = (view, p) => { const [x, y] = toPaper(app.drawn.views[view], p); return [x, app.drawn.H - y]; };
   const mark = (x, y, type) => {
@@ -117,7 +121,91 @@ export function drawOverlay() {
   layer.append(label);
 }
 let cursorAt = null; // 放置中的游標位置 (紙面 mm)
+// ---- 投影視圖:先點主視圖,移動滑鼠預覽,再點一下確定 ----
+let proj = null; // { parent, cache: 方向 → 投影結果, at: 目前指的方向 }
+const SIZE = { w: 10, h: 10, lo: [0, 0] };
+function viewUnder([x, y]) {
+  const extras = app.state.extraViews || [];
+  return Object.values(app.drawn.views).find((v) => !v.off && parentSpec(v.name, extras)
+    && x >= v.x - 4 && x <= v.x + v.w * v.scale + 4 && y >= v.y - 4 && y <= v.y + v.h * v.scale + 4)?.name;
+}
+/** 指標目前指的方向;第一次指到時向 CAD 核心要投影 */
+function aimed(e) {
+  if (!proj.parent) return null;
+  const P = app.drawn.views[proj.parent];
+  const p = paperPoint(e);
+  const first = aim(P, SIZE, p);
+  if (!first) return null;
+  const spec = projectedSpec(parentSpec(proj.parent, app.state.extraViews), first.sx, first.sy, app.state.angle);
+  const key = `${first.sx},${first.sy}`;
+  if (!(key in proj.cache)) {
+    const mine = proj;
+    mine.cache[key] = null;
+    call('project', { view: { kind: 'proj', ...spec }, fast: app.state.fast }).then((geo) => {
+      mine.cache[key] = geo;
+      if (proj === mine) drawOverlay();
+    }, (err) => status(err.message, true));
+  }
+  const geo = proj.cache[key];
+  const size = geo ? extent(geo) : SIZE;
+  const a = aim(P, size, p);
+  return { ...a, off: spaced({ ...a, parent: proj.parent }, app.drawn.depth), spec, geo, size };
+}
+function drawProjected(layer) {
+  const H = app.drawn.H;
+  const line = (a, b) => layer.append(svgEl('line', { x1: a[0], y1: H - a[1], x2: b[0], y2: H - b[1], class: 'ghost' }));
+  const box = (x, y, w, h) => { line([x, y], [x + w, y]); line([x + w, y], [x + w, y + h]); line([x + w, y + h], [x, y + h]); line([x, y + h], [x, y]); };
+  const P = app.drawn.views[proj.parent || proj.over];
+  if (P) box(P.x - 2, P.y - 2, P.w * P.scale + 4, P.h * P.scale + 4);
+  const a = proj.at;
+  if (!proj.parent || !a) return;
+  const at = placeProjected(P, a.size, a.sx, a.sy, a.off);
+  const v = { ...at, scale: P.scale, lo: a.size.lo };
+  if (!a.geo) box(at.x, at.y, a.size.w * P.scale, a.size.h * P.scale);
+  for (const g of a.geo?.visible || []) {
+    let pts = g.p;
+    if (!pts) {
+      const sweep = g.t === 'circle' ? 360 : (((g.a1 - g.a0) % 360) + 360) % 360;
+      const from = g.t === 'circle' ? 0 : g.a0;
+      pts = Array.from({ length: 25 }, (_, i) => { const t = ((from + (sweep * i) / 24) * Math.PI) / 180; return [g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)]; });
+    }
+    const paper = pts.map((q) => toPaper(v, q));
+    paper.slice(1).forEach((q, i) => line(paper[i], q));
+  }
+  const name = svgEl('text', { x: at.x + (a.size.w * P.scale) / 2, y: H - at.y + 6, 'font-size': 4, class: 'snapName', 'text-anchor': 'middle' });
+  name.textContent = projectedTitle({ ...a.spec, sx: a.sx, sy: a.sy });
+  layer.append(name);
+}
+async function confirmProjected(e) {
+  if (!proj.parent) {
+    proj.parent = viewUnder(paperPoint(e)) || null;
+    if (proj.parent) $('#hint').textContent = '移到要投影的方向 (斜角為立體圖),點一下確定 (Esc 取消)';
+    else status('請點一個正投影視圖當主視圖', true);
+    drawOverlay();
+    return;
+  }
+  const a = aimed(e);
+  if (!a) return;
+  const parent = proj.parent;
+  const known = namedView(a.spec);
+  if (known?.standard) {
+    // 前/上/右本來就在版面上:刪掉的就還原
+    if (!app.state.hiddenViews?.includes(known.standard)) { status(`${known.title}已在圖上`, true); return; }
+    setMode(null);
+    await commit((s) => { s.hiddenViews = s.hiddenViews.filter((v) => v !== known.standard); });
+    return;
+  }
+  setMode(null);
+  const view = { id: `x${Date.now().toString(36)}`, kind: 'proj', parent, sx: a.sx, sy: a.sy, off: a.off, ...a.spec };
+  await commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
+}
 function hover(e) {
+  if (mode === 'proj') {
+    proj.over = e && !proj.parent ? viewUnder(paperPoint(e)) : null;
+    proj.at = e ? aimed(e) : null;
+    drawOverlay();
+    return;
+  }
   hoverSnap = mode && e ? locate(e) : null;
   cursorAt = draft && e ? paperPoint(e) : null;
   drawOverlay();
@@ -177,12 +265,17 @@ export function setMode(next) {
   cursorAt = null;
   pendingTip = null;
   hoverSnap = null;
+  proj = mode === 'proj' ? { parent: null, cache: {} } : null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : mode === 'proj' ? '點一個視圖當主視圖 (Esc 取消)' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
   if (app.snap) renderSheet();
 }
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
 function startAction(e) {
+  if (mode === 'proj') {
+    hover(e);
+    return { move: hover, end: confirmProjected, cancel: () => drawOverlay() };
+  }
   if (NOTE_MODES[mode]) return noteAction(e);
   if (mode) {
     hover(e);
@@ -232,9 +325,10 @@ function dragMove(e, key) {
       const d = [p.x - start.x, start.y - p.y];
       if (!to && Math.hypot(...d) < 0.8) return;
       // 投影對齊的視圖只能沿投影方向移動
-      const kind = app.state.extraViews?.find((x) => key === `view:${x.id}`)?.kind;
-      const vertical = key === 'view:top' || kind === 'bottom';
-      const horizontal = key === 'view:right' || kind === 'left' || kind === 'back';
+      const extra = app.state.extraViews?.find((x) => key === `view:${x.id}`);
+      const proj2 = extra?.kind === 'proj' ? extra : null;
+      const vertical = key === 'view:top' || extra?.kind === 'bottom' || (proj2 && !proj2.sx);
+      const horizontal = key === 'view:right' || extra?.kind === 'left' || extra?.kind === 'back' || (proj2 && !proj2.sy);
       to = [before[0] + (vertical ? 0 : d[0]), before[1] + (horizontal ? 0 : d[1])];
       const keep = app.state.offsets;
       app.state.offsets = { ...keep, [key]: to };

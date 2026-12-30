@@ -8,7 +8,8 @@ import { lengthInput, addStep, holeOp, moveOps } from './dim-panel.js';
 import { num } from '../units.js';
 import { ORTHO } from '../hideview.js';
 import { EXTRA_KINDS, extraTitle } from '../extraviews.js';
-import { addAux } from './interact.js';
+import { projectedTitle } from '../projected.js';
+import { addAux, setMode } from './interact.js';
 import { viewer } from './render.js';
 
 const len = (mm) => num(mm, { ...app.state.dimStyle, decimals: app.state.dimStyle.unit === 'inch' ? 4 : 2 });
@@ -143,10 +144,13 @@ function viewList() {
   for (const [i, v] of extras.entries()) {
     const remove = el('button', { textContent: '刪除', className: 'removeView' });
     remove.onclick = () => commit((s) => {
-      s.extraViews = extras.filter((x) => x.id !== v.id);
-      delete s.offsets[`view:${v.id}`];
+      // 從它投影出來的視圖一起刪
+      const gone = new Set([v.id]);
+      for (const x of extras) if (gone.has(x.parent)) gone.add(x.id);
+      s.extraViews = extras.filter((x) => !gone.has(x.id));
+      for (const id of gone) delete s.offsets[`view:${id}`];
     });
-    box.append(el('label', {}, `${extraTitle(v)} #${i + 1}`, remove));
+    box.append(el('label', {}, `${v.kind === 'proj' ? projectedTitle(v) : extraTitle(v)} #${i + 1}`, remove));
   }
   const kind = el('select', { id: 'addKind' }, ...Object.entries(EXTRA_KINDS).map(([value, textContent]) => el('option', { value, textContent })));
   const angle = (id, value) => el('input', { id, type: 'number', step: 15, value });
@@ -160,7 +164,8 @@ function viewList() {
     if (view.kind === 'custom') Object.assign(view, { az: Number(az.value) || 0, el: Math.max(-90, Math.min(90, Number(tilt.value) || 0)) });
     commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
   };
-  box.append(el('label', {}, '新增視圖', kind), angles, add);
+  const projected = el('button', { textContent: '投影視圖 (在圖面上點選)', id: 'addProjected', onclick: () => setMode('proj') });
+  box.append(projected, el('label', {}, '新增視圖', kind), angles, add);
   return box;
 }
 /** 視圖比例:三視圖連動,立體圖獨立 */

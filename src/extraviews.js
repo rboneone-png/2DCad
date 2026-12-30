@@ -8,8 +8,10 @@ const FIXED = {
 };
 
 /** 觀察方向。自訂角度:az 由前視往右轉,el 由水平往上抬 (度) */
-export function direction({ kind, az = 0, el = 0 }) {
+export function direction(view) {
+  const { kind, az = 0, el = 0 } = view;
   if (FIXED[kind]) return FIXED[kind];
+  if (kind === 'proj') { const { dir, x, pictorial } = view; return { dir, x, pictorial }; }
   const [a, e] = [az, el].map((v) => (v * Math.PI) / 180);
   return { dir: [Math.cos(e) * Math.sin(a), -Math.cos(e) * Math.cos(a), Math.sin(e)], x: [Math.cos(a), Math.sin(a), 0] };
 }
