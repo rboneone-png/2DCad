@@ -1,5 +1,5 @@
 // 多張圖紙:三視圖、立體圖和新增的視圖都可以指定放在第幾頁
-import { sheet, SCALES } from './drawing.js';
+import { sheet } from './drawing.js';
 
 export const MAIN = ['front', 'top', 'right', 'iso'];
 const PAIRED = ['left', 'bottom', 'back']; // 和前視圖對齊的視圖
@@ -29,8 +29,8 @@ export function pageSheet(args, state, no) {
   const cuts = all.filter((v) => v.kind === 'section');
   const deleted = args.hidden || [];
   const here = MAIN.filter((m) => pageOf(state, m) === no && !deleted.includes(m));
-  // 全部頁面用同一個比例:以主視圖加第 1 頁的視圖決定
-  const scale = sheet({ ...args, extras: all.filter((v) => pageOf(state, v.id) === 1), cuts, page }).scale;
+  // 全部頁面用第 1 頁的比例
+  const scale = no === 1 ? null : pageSheet(args, state, 1).scale;
   const extras = all.filter((v) => pageOf(state, v.id) === no).map((v) => {
     const tied = v.kind === 'proj' || v.kind === 'section';
     const home = tied ? pageOf(state, v.parent) : PAIRED.includes(v.kind) ? pageOf(state, 'front') : no;
@@ -49,7 +49,7 @@ export function pageSheet(args, state, no) {
     cuts,
     page,
     hidden: [...deleted, ...MAIN.filter((m) => !here.includes(m))],
-    viewScale: { ...args.viewScale, main: SCALES.includes(scale) ? scale : null },
+    viewScale: no === 1 ? args.viewScale : { ...args.viewScale, main: scale },
     features: here.length ? args.features : null,
     noBom: !here.includes('iso'),
     holeTable: args.holeTable && here.includes('top'),

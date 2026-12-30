@@ -97,7 +97,9 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const y0 = first ? Math.max(front.y, ...side.map((v) => v.y + v.h * scale + 8)) : top.y;
   const box = [x0, y0, W - 15, Math.max(y0 + 30, H - 18 - reserve)];
   const isoScale = custom.iso || (custom.crowded ? 0.6 : 1) * Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
-  const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, (box[1] + box[3] - e.iso.h * isoScale) / 2, isoScale);
+  // 上方空間不足時往下移,不超出圖框
+  const isoY = Math.min((box[1] + box[3] - e.iso.h * isoScale) / 2, H - 12 - e.iso.h * isoScale);
+  const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, isoY, isoScale);
   return { W, H, scale, views: { ...placed, iso } };
 }
 
@@ -165,15 +167,17 @@ function clearPlace(L, x, P, e, depth, blocked) {
   const pad = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 3 : 2);
   const [w, h] = [e.w * P.scale, e.h * P.scale];
   const rect = (at) => [at.x - pad('left'), at.y - Math.max(9, pad('bottom') + 7), at.x + w + pad('right'), at.y + h + Math.max(9, pad('top') + 7)];
+  // 視圖連同它的尺寸要在圖框內
+  const dim = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 2 : 0);
+  const inside = (at) => at.x - dim('left') >= 10 && at.y - dim('bottom') >= 10 && at.x + w + dim('right') <= L.W - 10 && at.y + h + dim('top') <= L.H - 10;
   const free = (at) => {
     const r = rect(at);
-    return at.x >= 10 && at.y >= 10 && at.x + w <= L.W - 10 && at.y + h <= L.H - 10
-      && !blocked.some((b) => r[0] < b[2] && b[0] < r[2] && r[1] < b[3] && b[1] < r[3]);
+    return inside(at) && !blocked.some((b) => r[0] < b[2] && b[0] < r[2] && r[1] < b[3] && b[1] < r[3]);
   };
   const off = spaced(x, depth);
   const base = placeProjected(P, e, x.sx, x.sy, off);
   // inFrame = 貼著主視圖的預設位置是否在圖框內
-  const inFrame = base.x >= 10 && base.y >= 10 && base.x + w <= L.W - 10 && base.y + h <= L.H - 10;
+  const inFrame = inside(base);
   const done = (at, clear) => ({ at, clear, inFrame, rect: rect(at) });
   if (free(base)) return done(base, true);
   if (x.sx && x.sy) {
@@ -663,7 +667,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       room[gap] = spaced(x, depth);
     }
   }
-  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sizes, own: Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, depth[x.id]])), ...room });
+  const arrange = (main, sized = sizes, reserved = room) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sized, own: Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, depth[x.id]])), ...reserved });
   // 新增的視圖放在空白處;放不下時 (比例為自動) 逐級縮小,直到全部不重疊
   // 多頁時,放在別頁的視圖不佔空間
   const drawnViews = (L) => (page?.total > 1 ? { ...L, views: Object.fromEntries(Object.entries(L.views).filter(([k]) => !hidden.includes(k))) } : L);
@@ -685,6 +689,8 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     for (const s of spots) if (s.at) blocked.push([s.at[0], s.at[1], s.at[0] + s.e.w * L.scale, s.at[1] + s.e.h * L.scale]);
     const out = new Map();
     const placed = { ...L.views };
+    for (const [kind, x] of Object.entries(aligned)) placed[x.id] = L.views[kind];
+    for (const [i, x] of free.entries()) if (spots[i].at) placed[x.id] = { x: spots[i].at[0], y: spots[i].at[1], scale: L.scale, ...spots[i].e };
     for (const x of extras.filter(tied)) {
       const P = placed[x.parent];
       if (!P) continue;
@@ -696,23 +702,41 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     }
     return out;
   };
+  // 新增視圖最多讓整張圖縮到只有三視圖時的一半;放不下的改成回報,不再一直縮小
+  const base = viewScale.main ? 0 : arrange(undefined, {}, {}).scale;
+  const floor = base / 2;
   let L = arrange(viewScale.main);
+  // 對齊的視圖放不進圖框時 (比例固定) 改為自由擺放
+  const demote = (kind) => { free.push({ ...aligned[kind], loose: true }); delete aligned[kind]; delete sizes[kind]; };
+  const outside = (v) => v.x < 10 || v.y < 10 || v.x + v.w * L.scale > L.W - 10 || v.y + v.h * L.scale > L.H - 10;
+  for (let again = true; again;) {
+    again = false;
+    for (const kind of Object.keys(aligned)) {
+      if (!L.views[kind] || !outside(L.views[kind])) continue;
+      demote(kind);
+      L = arrange(viewScale.main);
+      again = true;
+      break;
+    }
+  }
   let spots = spotsFor(L);
   let places = tiedPlaces(L, spots);
   if (!viewScale.main) {
-    const all = extras.filter(tied);
     const fitted = () => spots.every((x) => x.at) && [...places.values()].every((x) => x.inFrame);
     const clear = () => spots.every((x) => x.at) && [...places.values()].every((x) => x.clear);
     const use = (scale) => { L = arrange(scale); spots = spotsFor(L); places = tiedPlaces(L, spots); };
-    // 先縮到放得進圖框
-    for (const scale of SCALES.filter((v) => v < L.scale)) {
+    const smaller = (from) => SCALES.filter((v) => v < from && v >= floor);
+    // 先縮到放得進圖框;到下限仍放不下就維持原比例
+    const start = L.scale;
+    for (const scale of smaller(start)) {
       if (fitted()) break;
       use(scale);
     }
-    // 再試著避開重疊;最多縮到一半,避不開就維持原比例 (不讓整張圖變得很小)
-    if (all.length && !clear()) {
+    if (!fitted() && L.scale !== start) use(start);
+    // 再試著避開重疊,避不開也維持原比例
+    if (places.size && !clear()) {
       const keep = L.scale;
-      for (const scale of SCALES.filter((v) => v < keep && v >= keep / 2)) {
+      for (const scale of smaller(keep).filter((v) => v >= keep / 2)) {
         use(scale);
         if (clear()) break;
       }
@@ -968,6 +992,6 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     prims.at(-1).label = name;
   }
   // 放不下 (找不到不重疊位置) 的新增視圖,提示使用者移到別頁
-  const crowded = [...free.filter((_, i) => !spots[i].at), ...extras.filter((x) => places.get(x.id)?.clear === false)].map((x) => x.id);
+  const crowded = [...free.filter((_, i) => !spots[i].at), ...extras.filter((x) => tied(x) && L.views[x.id] && places.get(x.id)?.clear !== true)].map((x) => x.id);
   return { ...L, prims, rows, details, depth, crowded };
 }
