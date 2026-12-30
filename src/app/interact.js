@@ -2,6 +2,7 @@
 import { extent } from '../drawing.js';
 import { parentSpec, projectedSpec, namedView, projectedTitle, placeProjected, aim, spaced } from '../projected.js';
 import { call } from './client.js';
+import { viewMap } from '../viewaxes.js';
 import { app } from './state.js';
 import { findCurve, findSnap, SNAP_NAMES } from '../snap.js';
 import { dataOf, renderSheet, findNote, ownNote } from './sheet-view.js';
@@ -19,14 +20,20 @@ let draft = null; // 兩點 (或線) 已選好,等待放置尺寸線
 const linear = () => mode === 'lin' || mode === 'aligned';
 // ---- 鎖點 ----
 let hoverSnap = null;
-/** 指標位置 → 最近的鎖點 (三個正投影視圖) */
+/** 可以鎖點的視圖:三視圖;標尺寸時再加上量得到實長的新增視圖 */
+function targets() {
+  const extras = app.state.extraViews || [];
+  const added = NOTE_MODES[mode] ? [] : extras.map((x) => x.id).filter((id) => app.drawn.views[id] && viewMap(id, extras));
+  return ['front', 'top', 'right', ...added];
+}
+/** 指標位置 → 最近的鎖點 */
 function locate(e) {
   const p = gestures.toSvg(e.clientX, e.clientY);
   const paper = [p.x, app.drawn.H - p.y];
   // 鎖定範圍以螢幕像素計,觸控較寬
   const tol = gestures.unit() * (e.pointerType === 'mouse' ? 10 : 22);
   let best = null;
-  for (const name of ['front', 'top', 'right']) {
+  for (const name of targets()) {
     // 第二點必須與第一點在同一視圖
     if (picks.length && picks[0].view !== name) continue;
     if (draft && draft.view !== name) continue;

@@ -9,6 +9,7 @@ import { num } from '../units.js';
 import { ORTHO } from '../hideview.js';
 import { EXTRA_KINDS, extraTitle } from '../extraviews.js';
 import { projectedTitle } from '../projected.js';
+import { releaseDims } from '../viewaxes.js';
 import { addAux, setMode } from './interact.js';
 import { viewer } from './render.js';
 
@@ -147,7 +148,9 @@ function viewList() {
       // 從它投影出來的視圖一起刪
       const gone = new Set([v.id]);
       for (const x of extras) if (gone.has(x.parent)) gone.add(x.id);
-      s.extraViews = extras.filter((x) => !gone.has(x.id));
+      // 上面的手動尺寸改標到主視圖
+      releaseDims(s, [...gone]);
+      s.extraViews = s.extraViews.filter((x) => !gone.has(x.id));
       for (const id of gone) delete s.offsets[`view:${id}`];
     });
     box.append(el('label', {}, `${v.kind === 'proj' ? projectedTitle(v) : extraTitle(v)} #${i + 1}`, remove));
