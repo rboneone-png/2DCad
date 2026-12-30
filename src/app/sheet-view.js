@@ -50,7 +50,7 @@ function followOnLines(m, map) {
 function follow(m) {
   if (m.q) {
     const view = (app.state.extraViews || []).find((v) => v.id === m.view);
-    return view && geoOf(m.view) ? followOblique(m, view, vertices(app.snap)) : null;
+    return view && geoOf(m.view) ? followOblique(m, view, vertices(app.snap, view)) : null;
   }
   const map = viewMap(m.view, app.state.extraViews);
   if (!map || !geoOf(m.view)) return null;
@@ -115,6 +115,18 @@ function renderPages(total) {
     className: i + 1 === app.page ? 'active' : '',
     onclick: () => { app.page = i + 1; app.selected = null; render(); },
   })));
+}
+/** 不含操作圖層的圖紙 (列印用) */
+export function plainSvg({ W, H, prims }) {
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
+  svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
+  for (const p of prims) {
+    const n = primNode(p, H);
+    if (!n) continue;
+    n.setAttribute('class', [p.layer, p.note ? 'userText' : '', p.override ? 'override' : '', p.stale ? 'stale' : ''].filter(Boolean).join(' '));
+    svg.append(n);
+  }
+  return svg;
 }
 export function renderSheet() {
   app.dims = currentDims();

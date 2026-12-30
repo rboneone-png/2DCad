@@ -81,3 +81,14 @@ test('參考線改角度:起點與長度不動', () => {
   assert.ok(Math.hypot(l.p2[0] - 1, l.p2[1] - 11) < 1e-9);
   assert.ok(l.a1 && !l.a2);
 });
+
+test('斜向視圖可點圓柱的外形輪廓端點', () => {
+  const model = new Model(samplePart());
+  const snap = model.snapshot([]);
+  const view = { id: 'c', kind: 'custom', az: 30, el: 20 };
+  const data = { edges: model.current.shape.meshEdges({ tolerance: 0.1 }), features: snap.features };
+  const flat = vertices(data, view).map((q) => projectPoint(view, q));
+  const ends = project(model.current.shape, direction(view)).visible.filter((g) => g.t === 'line').map((g) => g.p[0]);
+  const missed = ends.filter((e) => !flat.some((p) => Math.hypot(p[0] - e[0], p[1] - e[1]) < 0.05));
+  assert.equal(missed.length, 0, `${missed.length} 個端點點不到`);
+});
