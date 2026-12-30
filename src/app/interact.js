@@ -231,8 +231,11 @@ function dragMove(e, key) {
       const p = point(ev);
       const d = [p.x - start.x, start.y - p.y];
       if (!to && Math.hypot(...d) < 0.8) return;
-      // 上視圖只能上下、右視圖只能左右
-      to = [before[0] + (key === 'view:top' ? 0 : d[0]), before[1] + (key === 'view:right' ? 0 : d[1])];
+      // 投影對齊的視圖只能沿投影方向移動
+      const kind = app.state.extraViews?.find((x) => key === `view:${x.id}`)?.kind;
+      const vertical = key === 'view:top' || kind === 'bottom';
+      const horizontal = key === 'view:right' || kind === 'left' || kind === 'back';
+      to = [before[0] + (vertical ? 0 : d[0]), before[1] + (horizontal ? 0 : d[1])];
       const keep = app.state.offsets;
       app.state.offsets = { ...keep, [key]: to };
       renderSheet();

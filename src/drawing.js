@@ -44,32 +44,57 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const left = Math.max(45, deep(first ? 'right' : 'front', 'left') + 18, first ? 0 : deep('top', 'left') + 18);
   const bottom = Math.max(76, deep(first ? 'top' : 'front', 'bottom') + 32);
   const gap = Math.max(38, first ? deep('front', 'left') + 16 : 0, first ? 0 : deep('top', 'right') + 8);
-  const fitW = (W - left - gap - 40) / Math.max(e.front.w + e.right.w, 1e-6);
-  const fitH = (H - bottom - gap - 40 - topReserve) / Math.max(e.front.h + e.top.h, 1e-6);
+  // 新增的左/仰/後視圖依投影法排列:第三角法左視圖在左、仰視圖在下;第一角法相反;後視圖在最右
+  const extra = custom.aligned || {};
+  const gapL = Math.max(30, deep('front', 'left') + 16, deep('top', 'left') + 16);
+  const gapB = Math.max(34, deep('front', 'bottom') + 26);
+  const place = (s) => {
+    const at = (name, x, y, size = e[name]) => ({ name, x, y, scale: s, ...size });
+    const out = {};
+    const lw = extra.left ? extra.left.w * s : 0;
+    const bh = extra.bottom ? extra.bottom.h * s : 0;
+    let end;
+    if (first) {
+      // 第一角法:右側視圖放左邊,上視圖放下面
+      const fx = left + e.right.w * s + gap;
+      out.top = at('top', fx, bottom);
+      out.front = at('front', fx, bottom + e.top.h * s + gap);
+      out.right = at('right', left, out.front.y);
+      end = fx + e.front.w * s;
+      if (extra.left) { out.left = at('left', end + gapL, out.front.y, extra.left); end = out.left.x + lw; }
+      if (extra.bottom) out.bottom = at('bottom', fx, out.front.y + e.front.h * s + gapB, extra.bottom);
+    } else {
+      const fx = extra.left ? left + lw + gapL : left;
+      const fy = Math.max(bottom, extra.bottom ? 30 + bh + gapB : 0);
+      out.front = at('front', fx, fy);
+      out.top = at('top', fx, fy + e.front.h * s + gap);
+      out.right = at('right', fx + e.front.w * s + gap, fy);
+      if (extra.left) out.left = at('left', left, fy, extra.left);
+      if (extra.bottom) out.bottom = at('bottom', fx, fy - gapB - bh, extra.bottom);
+      end = out.right.x + e.right.w * s;
+    }
+    if (extra.back) { out.back = at('back', end + 30, out.front.y, extra.back); end = out.back.x + extra.back.w * s; }
+    return { out, end };
+  };
+  const fits = (s) => {
+    const { out, end } = place(s);
+    const high = Math.max(...Object.values(out).map((v) => v.y + v.h * s));
+    return end <= W - 40 + 1e-9 && high <= H - 40 - topReserve + 1e-9;
+  };
   // 三視圖要投影對齊,只能共用一個比例;立體圖可以另外指定
-  const scale = custom.main || (SCALES.find((s) => s <= Math.min(fitW, fitH)) ?? SCALES.at(-1));
+  const scale = custom.main || (SCALES.find(fits) ?? SCALES.at(-1));
   const at = (name, x, y, s = scale) => ({ name, x, y, scale: s, ...e[name] });
-  let front;
-  let top;
-  let right;
-  if (first) {
-    // 第一角法:右側視圖放左邊,上視圖放下面
-    const fx = left + e.right.w * scale + gap;
-    top = at('top', fx, bottom);
-    front = at('front', fx, bottom + top.h * scale + gap);
-    right = at('right', left, front.y);
-  } else {
-    front = at('front', left, bottom);
-    top = at('top', left, bottom + front.h * scale + gap);
-    right = at('right', left + front.w * scale + gap, bottom);
-  }
+  const placed = place(scale).out;
+  const { front, top, right } = placed;
   // 立體圖放右上角
   const x0 = first ? front.x + front.w * scale + gap : Math.max(right.x, top.x + top.w * scale + deep('top', 'right') + 6);
-  const y0 = first ? front.y : top.y;
+  // 第一角法的左/後視圖和前視圖同一列,立體圖要讓到它們上面
+  const side = first ? [placed.left, placed.back].filter(Boolean) : [];
+  const y0 = first ? Math.max(front.y, ...side.map((v) => v.y + v.h * scale + 8)) : top.y;
   const box = [x0, y0, W - 15, Math.max(y0 + 30, H - 18 - reserve)];
   const isoScale = custom.iso || (custom.crowded ? 0.6 : 1) * Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
   const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, (box[1] + box[3] - e.iso.h * isoScale) / 2, isoScale);
-  return { W, H, scale, views: { front, top, right, iso } };
+  return { W, H, scale, views: { ...placed, iso } };
 }
 
 /**
@@ -559,11 +584,19 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   const tableHeight = holes.length ? holeTableSize(holes.length, PAPERS[paper][1]).height + 2 : 0;
   const revisions = revisionRows(title.revisions);
   const depth = dimDepth(dims.filter((d) => !overrides[d.id]?.deleted));
-  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: extras.length > 0 });
+  // 左/仰/後視圖各取第一個做投影對齊;自訂角度與重複的放空白處
+  const aligned = {};
+  const free = [];
+  for (const x of extras) {
+    if (['left', 'bottom', 'back'].includes(x.kind) && !aligned[x.kind]) aligned[x.kind] = x;
+    else free.push(x);
+  }
+  const sizes = Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, extent(x.geo)]));
+  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sizes });
   // 新增的視圖放在空白處;放不下時 (比例為自動) 逐級縮小,直到全部不重疊
   const spotsFor = (L) => {
     const blocked = occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
-    return extras.map((x) => {
+    return free.map((x) => {
       const e = extent(x.geo);
       const [w, h] = [e.w * L.scale, e.h * L.scale + 9];
       const at = freeSpot(w, h, L.W, L.H, blocked);
@@ -583,17 +616,30 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   shiftViews(L.views, offsets);
   // 刪除的視圖仍保留位置 (投影對齊用),只是不畫
   for (const name of hidden) if (L.views[name]) L.views[name].off = true;
-  // 新增的視圖:和三視圖同比例,預設放在空白處,可拖曳
+  // 新增的視圖:和三視圖同比例,可拖曳
   const titles = {};
+  const below = new Set(); // 名稱放在視圖下方
   if (extras.length) {
     views = { ...views };
-    for (const [i, x] of extras.entries()) {
+    for (const [i, x] of free.entries()) {
       const { e, at, w, h } = spots[i];
       const [px, py] = at ?? [(L.W - w) / 2, (L.H - h) / 2]; // 指定的比例太大時放中間,由使用者拖曳
       const [dx, dy] = offsets[`view:${x.id}`] || [0, 0];
       views[x.id] = x.geo;
       titles[x.id] = x.title;
       L.views[x.id] = { name: x.id, x: px + dx, y: py + dy, scale: L.scale, ...e };
+    }
+    // 對齊的視圖:只能沿投影方向移動,另一方向跟著前視圖
+    const [fx, fy] = offsets['view:front'] || [0, 0];
+    for (const [kind, x] of Object.entries(aligned)) {
+      const [ox, oy] = offsets[`view:${x.id}`] || [0, 0];
+      const v = L.views[kind];
+      delete L.views[kind];
+      const [dx, dy] = kind === 'bottom' ? [fx, oy] : [ox, fy];
+      views[x.id] = x.geo;
+      titles[x.id] = x.title;
+      below.add(x.id);
+      L.views[x.id] = { ...v, name: x.id, x: v.x + dx, y: v.y + dy, dy };
     }
   }
   const prims = [];
@@ -755,12 +801,13 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   for (const [name, v] of Object.entries(L.views)) {
     if (v.off) continue;
     // 下排視圖的名稱在下方,上排在頂端
-    let y = v.y < H / 2 && name !== 'iso' ? v.y - Math.max(21, (depth[name]?.bottom || 0) + 7) : H - 15;
+    const low = v.y < H / 2 || (aligned.bottom && (name === 'front' || name === 'right'));
+    let y = low && name !== 'iso' ? v.y - Math.max(21, (depth[name]?.bottom || 0) + 7) : H - 15;
     if (angle === 'first' && (name === 'front' || name === 'right')) y = H - 15;
     // 有版次表時,左上角的名稱往下讓
     if (revisions.length && name !== 'iso' && y === H - 15) y = Math.min(y, H - 14 - (revisions.length + 1) * 5.5);
     if (name === 'iso') y = H - 15 - bomHeight - tableHeight;
-    if (titles[name]) y = v.y + v.h * v.scale + 4;
+    if (titles[name]) y = below.has(name) ? v.y - 8 : v.y + v.h * v.scale + 4;
     // 固定在頂端的名稱要跟著視圖上下移動 (其餘已隨 v.y 移動)
     if (name === 'iso' || y === H - 15) y += v.dy || 0;
     const [dx, dy] = offsets[`label:${name}`] || [0, 0]; // 使用者拖曳名稱
