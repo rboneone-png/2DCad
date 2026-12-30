@@ -191,7 +191,7 @@ function drawProjected(layer) {
 async function confirmProjected(e) {
   if (!proj.parent) {
     proj.parent = viewUnder(paperPoint(e)) || null;
-    if (proj.parent) $('#hint').textContent = '移到要投影的方向 (斜角為立體圖),點一下確定 (Esc 取消)';
+    if (proj.parent) $('#hint').textContent = '移到要投影的方向 (斜角為立體圖),點一下確定';
     else status('請點一個正投影視圖當主視圖', true);
     drawOverlay();
     return;
@@ -259,7 +259,7 @@ async function confirmCut(e) {
     const { min, max } = app.snap.bbox;
     if (!(plane.at > min[i] + 1e-3 && plane.at < max[i] - 1e-3)) { status('剖切線要切過零件內部', true); return; }
     cut.plane = plane;
-    $('#hint').textContent = '移到剖面要放的位置,點一下確定 (Esc 取消)';
+    $('#hint').textContent = '移到剖面要放的位置,點一下確定';
     const mine = cut;
     call('project', { view: { kind: 'section', axis: plane.axis, at: plane.at }, fast: app.state.fast }).then((geo) => {
       mine.geo = geo;
@@ -322,7 +322,7 @@ function confirmLine(e) {
   if (!at) { status('請在視圖上或視圖旁邊點', true); return; }
   if (!ref.p1) {
     Object.assign(ref, { view: at.view, p1: at.p });
-    $('#hint').textContent = '點終點 (接近水平或垂直時自動拉正,Esc 取消)';
+    $('#hint').textContent = '點終點 (接近水平或垂直時自動拉正)';
     drawOverlay();
     return;
   }
@@ -431,23 +431,30 @@ export function setMode(next) {
   cut = mode === 'sec' ? {} : null;
   ref = mode === 'line' ? {} : null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : mode === 'line' ? '在視圖上點參考線的起點 (Esc 取消)' : mode === 'sec' ? '在視圖上點剖切線的起點 (Esc 取消)' : mode === 'proj' ? '點一個視圖當主視圖 (Esc 取消)' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : mode === 'line' ? '在視圖上點參考線的起點' : mode === 'sec' ? '在視圖上點剖切線的起點' : mode === 'proj' ? '點一個視圖當主視圖' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置' : '點要放置的位置') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開' : '點一條線,或點第一個點';
+  $('#cancelMode').hidden = !mode;
   if (app.snap) renderSheet();
+  // 手機上按鈕可能在圖面下方的面板,先捲回圖面
+  if (mode && window.matchMedia('(max-width: 800px)').matches) $('#board').scrollIntoView({ block: 'start' });
+}
+$('#cancelMode').onclick = () => setMode(null);
+/** 按住拖一段再放開 = 起點和終點一次完成 (手機上較順手) */
+function dragPick(e, confirm, waiting) {
+  hover(e);
+  return {
+    move: hover,
+    end: (ev) => {
+      if (waiting() && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > (e.pointerType === 'mouse' ? 6 : 12)) confirm(e);
+      if (mode) confirm(ev);
+    },
+    cancel: () => drawOverlay(),
+  };
 }
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
 function startAction(e) {
-  if (mode === 'line') {
-    hover(e);
-    return { move: hover, end: confirmLine, cancel: () => drawOverlay() };
-  }
-  if (mode === 'sec') {
-    hover(e);
-    return { move: hover, end: confirmCut, cancel: () => drawOverlay() };
-  }
-  if (mode === 'proj') {
-    hover(e);
-    return { move: hover, end: confirmProjected, cancel: () => drawOverlay() };
-  }
+  if (mode === 'line') return dragPick(e, confirmLine, () => !ref.p1);
+  if (mode === 'sec') return dragPick(e, confirmCut, () => !cut.parent);
+  if (mode === 'proj') return dragPick(e, confirmProjected, () => !proj.parent);
   if (NOTE_MODES[mode]) return noteAction(e);
   if (mode) {
     hover(e);
