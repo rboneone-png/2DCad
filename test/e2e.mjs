@@ -298,6 +298,22 @@ await page.click('#sample');
 await page.waitForSelector('#sheet svg text.DIM', { timeout: 60000 }).catch(async (e) => { console.log('offline status:', await page.textContent('#status'), errors.slice(-5)); throw e; });
 await page.context().setOffline(false);
 
+console.log('step: old projects');
+// 舊版存的專案開啟後不走樣 (檔案由當時的版本實際存出)
+const OLD_PROJECTS = {
+  'project-v1.0.json': '10 10 100 18 30 40 4×R6 50 5×⌀8 6 60 90±0.1 ⌀16DP4 ⌀20',
+  'project-v1.27.json': null,
+};
+for (const [file, list] of Object.entries(OLD_PROJECTS)) {
+  await page.reload();
+  await page.setInputFiles('#project', new URL(`./fixtures/${file}`, import.meta.url).pathname);
+  await page.waitForSelector('#sheet svg text.DIM', { timeout: 90000 });
+  await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('已載入'));
+  const shown = (await texts()).map((t) => t.replaceAll(' ', '')).sort().join(' ');
+  if (list) assert.equal(shown, list.split(' ').sort().join(' '), `${file} 尺寸和存檔時不同`);
+  else assert.ok(shown.includes('90±0.1') && shown.includes('(100)'), `${file} 缺少公差或新增視圖的尺寸: ${shown}`);
+  assert.ok((await page.locator('#sheet text').allTextContents()).some((t) => /比例 1(\.5)?:1 /.test(t)), `${file} 比例改變`);
+}
 console.log('step: phone');
 // 手機版面:圖面要佔畫面一半以上
 // 支援選資料夾的瀏覽器:內容寫進使用者選的檔案;取消就不存

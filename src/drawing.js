@@ -172,7 +172,9 @@ function clearPlace(L, x, P, e, depth, blocked) {
   };
   const off = spaced(x, depth);
   const base = placeProjected(P, e, x.sx, x.sy, off);
-  const done = (at, clear) => ({ at, clear, rect: rect(at) });
+  // inFrame = 貼著主視圖的預設位置是否在圖框內
+  const inFrame = base.x >= 10 && base.y >= 10 && base.x + w <= L.W - 10 && base.y + h <= L.H - 10;
+  const done = (at, clear) => ({ at, clear, inFrame, rect: rect(at) });
   if (free(base)) return done(base, true);
   if (x.sx && x.sy) {
     const r = rect(base);
@@ -698,11 +700,23 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   let spots = spotsFor(L);
   let places = tiedPlaces(L, spots);
   if (!viewScale.main) {
+    const all = extras.filter(tied);
+    const fitted = () => spots.every((x) => x.at) && [...places.values()].every((x) => x.inFrame);
+    const clear = () => spots.every((x) => x.at) && [...places.values()].every((x) => x.clear);
+    const use = (scale) => { L = arrange(scale); spots = spotsFor(L); places = tiedPlaces(L, spots); };
+    // 先縮到放得進圖框
     for (const scale of SCALES.filter((v) => v < L.scale)) {
-      if (spots.every((x) => x.at) && [...places.values()].every((x) => x.clear)) break;
-      L = arrange(scale);
-      spots = spotsFor(L);
-      places = tiedPlaces(L, spots);
+      if (fitted()) break;
+      use(scale);
+    }
+    // 再試著避開重疊;最多縮到一半,避不開就維持原比例 (不讓整張圖變得很小)
+    if (all.length && !clear()) {
+      const keep = L.scale;
+      for (const scale of SCALES.filter((v) => v < keep && v >= keep / 2)) {
+        use(scale);
+        if (clear()) break;
+      }
+      if (!clear()) use(keep);
     }
   }
   shiftViews(L.views, offsets);
