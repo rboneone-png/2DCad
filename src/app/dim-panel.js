@@ -1,6 +1,7 @@
 // 尺寸與註解的修改框
 import { app } from './state.js';
 import { AXES, valueOf, VIEW_AXES, fmt, label } from '../drawing.js';
+import { viewMap, toMain } from '../viewaxes.js';
 import { commit } from './session.js';
 import { el, $ } from './dom.js';
 import { THREAD_PITCH, TAP_DRILL, GDT_SYMBOLS } from '../annot.js';
@@ -65,9 +66,14 @@ function editor(d) {
   if (d.kind !== 'h' && d.kind !== 'v') return null;
   if (d.stale) return null;
   const k = d.kind === 'h' ? 0 : 1;
-  const axis = AXES[VIEW_AXES[d.view][k]];
-  const from = Math.min(d.p1[k], d.p2[k]);
-  const to = Math.max(d.p1[k], d.p2[k]);
+  // 新增視圖的方向可能和模型軸相反或橫直對調
+  const map = viewMap(d.view, app.state.extraViews);
+  if (!map) return null;
+  const ends = [d.p1, d.p2].map((p) => toMain(map, p));
+  const i = map.swap ? 1 - k : k;
+  const axis = AXES[VIEW_AXES[map.view][i]];
+  const from = Math.min(ends[0][i], ends[1][i]);
+  const to = Math.max(ends[0][i], ends[1][i]);
   return (v) => [{ type: 'stretch', axis, from, to, delta: v - (to - from) }];
 }
 export const numberInput = (value, onChange, props = {}, digits = 2) => {

@@ -1,6 +1,7 @@
 // 手動尺寸與引線的端點要跟著特徵走:記下它指的是哪個孔、哪條邊,模型改過後重新算座標
 import { AXES, VIEW_AXES, extent } from './drawing.js';
 import { isOnGeometry } from './snap.js';
+import { releaseDims } from './viewaxes.js';
 
 const EPS = 1e-3;
 const near = (a, b) => Math.abs(a - b) < EPS;
@@ -77,17 +78,19 @@ export function followCircle(view, c, r, anchor, snap) {
  * 手動尺寸 → 依目前模型更新後的尺寸。舊專案的尺寸還沒記下所指的東西,
  * 端點仍在圖形上時補記 (寫回 m),之後改模型就會跟著走。
  */
-export function followManual(m, snap, data) {
+export function followManual(m, snap, data, back = (p) => p) {
+  const on = (p) => isOnGeometry(data, back(p));
   if (m.c) {
-    const on = data.curves.some((x) => Math.abs(x.r - m.r) < 1e-3 && Math.hypot(x.c[0] - m.c[0], x.c[1] - m.c[1]) < 0.01);
-    if (!m.a && on) m.a = anchorCircle(m.view, m.c, m.r, snap);
+    const c = back(m.c);
+    const found = data.curves.some((x) => Math.abs(x.r - m.r) < 1e-3 && Math.hypot(x.c[0] - c[0], x.c[1] - c[1]) < 0.01);
+    if (!m.a && found) m.a = anchorCircle(m.view, m.c, m.r, snap);
     const now = followCircle(m.view, m.c, m.r, m.a, snap);
-    return { ...m, c: now.c, r: now.r, stale: !now.full && !on };
+    return { ...m, c: now.c, r: now.r, stale: !now.full && !found };
   }
-  if (!m.a1 && isOnGeometry(data, m.p1) && isOnGeometry(data, m.p2)) Object.assign(m, { a1: anchorPoint(m.view, m.p1, snap), a2: anchorPoint(m.view, m.p2, snap) });
+  if (!m.a1 && on(m.p1) && on(m.p2)) Object.assign(m, { a1: anchorPoint(m.view, m.p1, snap), a2: anchorPoint(m.view, m.p2, snap) });
   const a = followPoint(m.view, m.p1, m.a1, snap);
   const b = followPoint(m.view, m.p2, m.a2, snap);
-  const stale = [a, b].some((x) => !x.full && !isOnGeometry(data, x.p));
+  const stale = [a, b].some((x) => !x.full && !on(x.p));
   // 由自動尺寸轉來的:尺寸線放在視圖外側
   const outside = m.outside ? { edge: extent(snap.views[m.view]).hi[m.kind === 'h' ? 1 : 0], out: 30 } : {};
   // 使用者放置的尺寸線:跟著第一點移動
@@ -122,6 +125,8 @@ export function turnPoint(view, p, axis) {
  * 拖曳過的位置不再適用而清除,輔助視圖 (綁定斜面) 移除。
  */
 export function rotateAnnotations(state, axis) {
+  // 新增視圖上的尺寸先換到主視圖再一起轉
+  releaseDims(state, (state.extraViews || []).map((v) => v.id));
   // 拖曳過的位置在別的視圖不適用;公差等設定由 carryAnnotations 對應到轉向後的尺寸
   const settings = (id) => {
     const { drag, ...rest } = state.overrides[id] || {};
