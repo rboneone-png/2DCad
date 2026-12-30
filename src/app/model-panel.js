@@ -7,6 +7,7 @@ import { AXES, SCALES, fmt, ratio } from '../drawing.js';
 import { lengthInput, addStep, holeOp, moveOps } from './dim-panel.js';
 import { num } from '../units.js';
 import { ORTHO } from '../hideview.js';
+import { EXTRA_KINDS, extraTitle } from '../extraviews.js';
 import { addAux } from './interact.js';
 import { viewer } from './render.js';
 
@@ -137,6 +138,29 @@ function viewList() {
     };
     box.append(el('label', {}, off ? `${title} (已刪除)` : title, button));
   }
+  // 使用者新增的視圖
+  const extras = app.state.extraViews || [];
+  for (const [i, v] of extras.entries()) {
+    const remove = el('button', { textContent: '刪除', className: 'removeView' });
+    remove.onclick = () => commit((s) => {
+      s.extraViews = extras.filter((x) => x.id !== v.id);
+      delete s.offsets[`view:${v.id}`];
+    });
+    box.append(el('label', {}, `${extraTitle(v)} #${i + 1}`, remove));
+  }
+  const kind = el('select', { id: 'addKind' }, ...Object.entries(EXTRA_KINDS).map(([value, textContent]) => el('option', { value, textContent })));
+  const angle = (id, value) => el('input', { id, type: 'number', step: 15, value });
+  const az = angle('addAz', 45);
+  const tilt = angle('addEl', 30);
+  const angles = el('div', { hidden: true }, el('label', {}, '方位角 (°)', az), el('label', {}, '仰角 (°)', tilt));
+  kind.addEventListener('change', () => { angles.hidden = kind.value !== 'custom'; });
+  const add = el('button', { textContent: '新增', id: 'addView' });
+  add.onclick = () => {
+    const view = { id: `x${Date.now().toString(36)}`, kind: kind.value };
+    if (view.kind === 'custom') Object.assign(view, { az: Number(az.value) || 0, el: Math.max(-90, Math.min(90, Number(tilt.value) || 0)) });
+    commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
+  };
+  box.append(el('label', {}, '新增視圖', kind), angles, add);
   return box;
 }
 /** 視圖比例:三視圖連動,立體圖獨立 */
