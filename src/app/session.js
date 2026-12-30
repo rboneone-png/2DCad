@@ -104,6 +104,7 @@ export async function load(text, name, saved, fast = Boolean(saved?.fast)) {
     app.undo = [];
     app.redo = [];
     app.selected = null;
+    app.page = 1;
     gestures.fit();
     viewer.show(app.snap);
     render();

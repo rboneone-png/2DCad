@@ -5,15 +5,17 @@ import { viewTitle } from '../projected.js';
 import { addedDims } from '../added.js';
 import { redundant } from '../redundant.js';
 import { app } from './state.js';
-import { autoDims, sheet, toPaper } from '../drawing.js';
+import { autoDims, toPaper } from '../drawing.js';
 import { isOnGeometry, snapData } from '../snap.js';
 import { followManual, followTip, anchorPoint, followPoint } from '../anchor.js';
 import { at } from '../reflines.js';
 import { viewMap, dimToMain, toMain, fromMain } from '../viewaxes.js';
 import { followOblique, vertices } from '../oblique.js';
+import { pageSheet, pageCount } from '../pages.js';
 import { svgEl, primNode } from '../svg.js';
 import { gestures, drawOverlay } from './interact.js';
-import { $ } from './dom.js';
+import { $, el } from './dom.js';
+import { render } from './render.js';
 
 // ---- 圖面 ----
 /** 模型上的點:記下它指的東西 (寫回 holder[key]),模型改過後重新算座標 */
@@ -104,11 +106,26 @@ export function ownNote(s, id) {
   if (!note) s.notes.push(note = structuredClone(findNote(id)));
   return note;
 }
+/** 頁籤:兩頁以上才顯示 */
+function renderPages(total) {
+  const bar = $('#pages');
+  bar.hidden = total < 2;
+  bar.replaceChildren(...Array.from({ length: total }, (_, i) => el('button', {
+    textContent: `第 ${i + 1} 頁`,
+    className: i + 1 === app.page ? 'active' : '',
+    onclick: () => { app.page = i + 1; app.selected = null; render(); },
+  })));
+}
 export function renderSheet() {
   app.dims = currentDims();
   const extras = app.state.extraViews || [];
   app.dups = redundant(app.dims, app.state.overrides, extras);
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, lines: app.lines, extras: (app.snap.extras || []).map((x) => ({ ...x, letter: sectionLetter(extras, x.id), title: viewTitle(x, extras) })) });
+  const args = { views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, lines: app.lines, extras: (app.snap.extras || []).map((x) => ({ ...x, letter: sectionLetter(extras, x.id), title: viewTitle(x, extras) })) };
+  const total = pageCount(app.state);
+  app.page = Math.min(app.page || 1, total);
+  app.pageArgs = args;
+  app.drawn = pageSheet(args, app.state, app.page);
+  renderPages(total);
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));

@@ -10,6 +10,7 @@ import { sheet, autoDims } from '../drawing.js';
 import { zip } from '../zip.js';
 import { companyDefaults } from './title.js';
 import { saveFile, saveLater } from './save.js';
+import { pageSheet, pageCount } from '../pages.js';
 
 // ---- 檔案 ----
 /** 存檔並在狀態列回報結果 */
@@ -21,19 +22,21 @@ async function save(name, produce) {
     status(`儲存失敗:${e.message}`, true);
   }
 }
-$('#dxf').onclick = () => save(`${app.fileName}.dxf`, () => toDxf(app.drawn.prims, app.drawn.scale));
+$('#dxf').onclick = () => save(`${app.fileName}${pageCount(app.state) > 1 ? `-p${app.page}` : ''}.dxf`, () => toDxf(app.drawn.prims, app.drawn.scale));
 $('#stp').onclick = () => {
   if (app.busy) return;
   save(`${app.fileName}.step`, async () => (await call('step')).text);
 };
 $('#pdf').onclick = () => {
   setMode(null);
-  save(`${app.fileName}.pdf`, () => { status('產生 PDF…'); return makePdf([app.drawn]); });
+  save(`${app.fileName}.pdf`, () => { status('產生 PDF…'); return makePdf(allPages()); });
 };
 $('#print').onclick = () => {
   setMode(null);
   window.print();
 };
+/** 每一頁的圖紙 */
+const allPages = () => Array.from({ length: pageCount(app.state) }, (_, i) => pageSheet(app.pageArgs, app.state, i + 1));
 const exportFiles = async (s, name) => [
   { name: `${name}.dxf`, text: toDxf(s.prims, s.scale) },
   { name: `${name}.svg`, text: svgFile(s) },

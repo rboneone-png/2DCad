@@ -115,7 +115,7 @@ svg text.snapName { fill: #e6007e; pointer-events: none; }
 svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: none; }
 
 @media print {
-  header, #tools, aside, #dimPanel, #hint, #cancelMode, .saveNow, svg circle.handle { display: none !important; }
+  header, #tools, aside, #dimPanel, #hint, #cancelMode, #pages, #help, .saveNow, svg circle.handle { display: none !important; }
   body, main, #board, #canvas, #sheet { display: block; height: auto; min-height: 0; background: #fff; padding: 0; margin: 0; }
   #sheet svg { display: block; width: 100%; height: auto; max-height: 100vh; }
   svg .DIM, svg .CENTER, svg .HATCH { stroke: #111; }
@@ -153,3 +153,12 @@ svg circle.handle { fill: #fff; stroke: #e07a00; stroke-width: .4; cursor: move;
 /* 手指操作:參考線控制點放大,提示不蓋到取消鍵 */
 @media (pointer: coarse) { svg circle.handle { r: 3px; } }
 @media (max-width: 800px) { #hint { right: 90px; } }
+/* 頁籤與操作說明 */
+#pages { position: absolute; left: 8px; top: 8px; display: flex; gap: 4px; z-index: 4; }
+#pages[hidden] { display: none; }
+@media screen { #canvas:has(#pages:not([hidden])) #sheet { padding-top: 46px; } }
+#pages button.active { background: #1c64d9; border-color: #1c64d9; color: #fff; }
+#viewList select.viewPage { margin-left: auto; }
+#help { position: fixed; inset: 0; margin: auto; width: min(520px, 92vw); height: fit-content; max-height: 85vh; overflow: auto; padding: 12px 16px; border: 1px solid #d5dae2; border-radius: 10px; box-shadow: 0 8px 32px rgb(0 0 0 / 24%); }
+#help h4 { margin: 10px 0 2px; color: #1c64d9; }
+#help ul { margin: 0; padding-left: 20px; line-height: 1.6; }
