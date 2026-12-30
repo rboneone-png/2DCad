@@ -1,7 +1,8 @@
 // 手動尺寸與引線的端點要跟著特徵走:記下它指的是哪個孔、哪條邊,模型改過後重新算座標
 import { AXES, VIEW_AXES, extent } from './drawing.js';
 import { isOnGeometry } from './snap.js';
-import { releaseDims } from './viewaxes.js';
+import { releaseDims, viewMap } from './viewaxes.js';
+import { sectionSide } from './projected.js';
 
 const EPS = 1e-3;
 const near = (a, b) => Math.abs(a - b) < EPS;
@@ -120,17 +121,38 @@ export function turnPoint(view, p, axis) {
   return { view: to, p: VIEW_AXES[to].map((k) => out[k] || 0) };
 }
 
+/** 自訂剖面轉向:剖切面跟著模型轉,主視圖換成看得到剖切線的那一個 */
+export function turnSection(v, extras, axis) {
+  const i = AXES.indexOf(v.axis);
+  const out = TURN[axis]([0, 1, 2].map((k) => Number(k === i)));
+  const j = out.findIndex(Boolean);
+  const map = viewMap(v.parent, extras);
+  if (!map) return null;
+  const parent = turnPoint(map.view, [0, 0], axis).view;
+  const to = AXES[j];
+  const [sx, sy] = VIEW_AXES[parent].indexOf(j) === 0 ? [1, 0] : [0, 1];
+  const aligned = sectionSide({ view: parent, swap: false, s: [1, 1] }, VIEW_AXES, sx, sy)(to);
+  return { ...v, parent, axis: to, at: out[j] * v.at || 0, ...(aligned ? { sx, sy, off: 30 } : { sx: 1, sy: 1, off: [90, -60] }) };
+}
+
 /**
  * 模型轉向時,手動尺寸、引線、局部放大圈一起轉到對應的視圖;
  * 拖曳過的位置不再適用而清除,輔助視圖 (綁定斜面) 移除。
  */
 export function rotateAnnotations(state, axis) {
   // 新增視圖上的尺寸先換到主視圖再一起轉
-  releaseDims(state, (state.extraViews || []).map((v) => v.id));
-  // 自訂剖面 (含由它投影的視圖) 綁定原本的位置,轉向後移除
-  const gone = new Set((state.extraViews || []).filter((v) => v.kind === 'section').map((v) => v.id));
-  for (const v of state.extraViews || []) if (gone.has(v.parent)) gone.add(v.id);
-  if (gone.size) state.extraViews = state.extraViews.filter((v) => !gone.has(v.id));
+  // (斜向視圖的實長尺寸留在原視圖,下面連同 3D 點一起轉)
+  releaseDims(state, (state.extraViews || []).filter((v) => viewMap(v.id, state.extraViews)).map((v) => v.id));
+  // 自訂剖面跟著轉;由剖面再投影的視圖方向已固定,移除
+  const extras = state.extraViews || [];
+  const sections = new Set(extras.filter((v) => v.kind === 'section').map((v) => v.id));
+  state.extraViews = extras.flatMap((v) => {
+    if (sections.has(v.parent)) return [];
+    if (v.kind !== 'section') return [v];
+    delete state.offsets?.[`view:${v.id}`];
+    const turned = turnSection(v, extras, axis);
+    return turned ? [turned] : [];
+  });
   // 拖曳過的位置在別的視圖不適用;公差等設定由 carryAnnotations 對應到轉向後的尺寸
   const settings = (id) => {
     const { drag, ...rest } = state.overrides[id] || {};
@@ -143,6 +165,7 @@ export function rotateAnnotations(state, axis) {
   });
   state.manual = state.manual.map(({ a, a1, a2, ...m }) => {
     settings(m.id);
+    if (m.q) return { ...m, q: m.q.map((p) => TURN[axis](p).map((n) => n || 0)) };
     if (m.c) {
       const c = turnPoint(m.view, m.c, axis);
       if (m.angle === undefined) return { ...m, view: c.view, c: c.p };

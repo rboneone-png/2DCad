@@ -23,7 +23,7 @@ export async function saveFile(name, produce) {
   const ext = name.split('.').pop().toLowerCase();
   const [description, type] = TYPES[ext];
   let handle = null;
-  let why = '此瀏覽器不支援選資料夾';
+  let why = '此瀏覽器不支援選資料夾 (可開啟瀏覽器設定「下載前詢問儲存位置」)';
   if (window.showSaveFilePicker) {
     try {
       // 同一個 id,下次開啟時回到上次的資料夾
@@ -36,7 +36,7 @@ export async function saveFile(name, produce) {
   const content = await produce();
   if (!handle) {
     download(content, name, type);
-    return `${why},${name} 已下載到「下載」資料夾`;
+    return `${why},${name} 已用下載方式儲存`;
   }
   const file = await handle.createWritable();
   await file.write(new Blob([content], { type }));

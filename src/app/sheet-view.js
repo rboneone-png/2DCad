@@ -10,6 +10,7 @@ import { isOnGeometry, snapData } from '../snap.js';
 import { followManual, followTip, anchorPoint, followPoint } from '../anchor.js';
 import { at } from '../reflines.js';
 import { viewMap, dimToMain, toMain, fromMain } from '../viewaxes.js';
+import { followOblique, vertices } from '../oblique.js';
 import { svgEl, primNode } from '../svg.js';
 import { gestures, drawOverlay } from './interact.js';
 import { $ } from './dom.js';
@@ -45,6 +46,10 @@ function followOnLines(m, map) {
 }
 /** 手動尺寸跟著模型走;新增視圖上的先換到主視圖座標比對,再換回來 */
 function follow(m) {
+  if (m.q) {
+    const view = (app.state.extraViews || []).find((v) => v.id === m.view);
+    return view && geoOf(m.view) ? followOblique(m, view, vertices(app.snap)) : null;
+  }
   const map = viewMap(m.view, app.state.extraViews);
   if (!map || !geoOf(m.view)) return null;
   if (m.l1 || m.l2) return followOnLines(m, map);

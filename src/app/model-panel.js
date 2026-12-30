@@ -26,6 +26,9 @@ export function renderModelPanel() {
 
   if (app.drawn.rows.length) {
     panel.append(el('h3', { textContent: `零件表 (${features.parts.length} 件)` }), el('p', { className: 'note', textContent: '組合件只能檢視與標註,不能修改模型。' }));
+    const brief = app.state.dimStyle.asm;
+    panel.append(el('p', { className: 'note', id: 'asmNote', textContent: brief ? '目前只標外形尺寸與件號,各零件的孔位等尺寸未標。' : '目前標出全部尺寸。' }),
+      el('button', { id: 'asmAll', textContent: brief ? '顯示全部尺寸' : '只標外形與件號', onclick: () => commit((s) => { s.dimStyle = { ...s.dimStyle, asm: !brief }; }) }));
     for (const row of app.drawn.rows) {
       const field = (key, placeholder) => {
         const input = el('input', { value: app.state.bom[row.key]?.[key] || '', placeholder, id: `bom${row.no}-${key}` });
