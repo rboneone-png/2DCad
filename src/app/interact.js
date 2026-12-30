@@ -10,12 +10,11 @@ import { num } from '../units.js';
 import { dataOf, modelData, renderSheet, findNote, ownNote } from './sheet-view.js';
 import { attachDim, shift, stretch } from '../reflines.js';
 import { isOblique, vertices, projectPoint } from '../oblique.js';
-import { addView } from './add-view.js';
 import { $, status, $$ } from './dom.js';
 import { toPaper, valueOf, dimPrims } from '../drawing.js';
 import { lineOrPoint, toLine, betweenLines, placeDim } from '../place.js';
 import { svgEl, primNode } from '../svg.js';
-import { commit, history } from './session.js';
+import { commit, history, commitView } from './session.js';
 import { render } from './render.js';
 import { createGestures } from '../gestures.js';
 
@@ -37,7 +36,7 @@ function targets() {
 function snap3d(name, q, tol) {
   const view = app.state.extraViews.find((v) => v.id === name);
   let best = null;
-  for (const at of vertices(app.snap)) {
+  for (const at of vertices(app.snap, view)) {
     const p = projectPoint(view, at);
     const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
     if (d <= tol && (!best || d < best.d)) best = { p, at, type: 'end', d };
@@ -226,7 +225,7 @@ async function confirmProjected(e) {
   }
   setMode(null);
   const view = { id: `x${Date.now().toString(36)}`, kind: 'proj', parent, sx: a.sx, sy: a.sy, off: a.off, ...a.spec };
-  await commit((s) => addView(s, view));
+  await commitView(view);
 }
 // ---- 自訂剖面:點兩點畫剖切線 (水平或垂直),再移到要放的位置點一下 ----
 let cut = null; // { parent, a: 第一點, plane: {axis, at}, geo, at: 放置預覽, cursor }
@@ -289,7 +288,7 @@ async function confirmCut(e) {
   if (!a) return;
   const view = { id: `x${Date.now().toString(36)}`, kind: 'section', parent: cut.parent, axis: cut.plane.axis, at: cut.plane.at, sx: a.sx, sy: a.sy, off: a.off };
   setMode(null);
-  await commit((s) => addView(s, view));
+  await commitView(view);
 }
 function drawCut(layer) {
   const H = app.drawn.H;

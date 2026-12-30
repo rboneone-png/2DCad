@@ -18,8 +18,52 @@ export function projectPoint(view, q) {
   return [r4(dot(q, x) / len), r4(dot(q, up) / k)];
 }
 
-/** 可以點選的模型點:稜線端點與孔的兩端圓心 */
-export function vertices({ edges, features }) {
+/** 點是否落在模型稜線上 (稜線是網格折線,容許少許誤差) */
+function onEdge(q, { lines = [], edgeGroups = [] }) {
+  const at = (i) => [lines[i * 3], lines[i * 3 + 1], lines[i * 3 + 2]];
+  return edgeGroups.some((g) => {
+    for (let i = g.start; i + 1 < g.start + g.count; i++) {
+      const [a, b] = [at(i), at(i + 1)];
+      const d = b.map((v, k) => v - a[k]);
+      const t = Math.max(0, Math.min(1, dot(q.map((v, k) => v - a[k]), d) / (dot(d, d) || 1)));
+      if (Math.hypot(...q.map((v, k) => v - a[k] - d[k] * t)) < 0.15) return true;
+    }
+    return false;
+  });
+}
+
+/** 圓柱面 (孔、凸台、圓角) 在這個視圖上的外形輪廓線端點 */
+function silhouettes(view, { edges, features }) {
+  const { dir } = direction(view);
+  const out = [];
+  for (const f of [...(features?.holes || []), ...(features?.bosses || []), ...(features?.fillets || [])]) {
+    if (!f.start || !f.end || !f.radius) continue;
+    const axis = f.end.map((v, i) => v - f.start[i]);
+    const n = cross(axis, dir);
+    const k = Math.hypot(...n);
+    if (k < 1e-6) continue;
+    for (const c of [f.start, f.end]) {
+      for (const s of [1, -1]) {
+        const q = c.map((v, i) => v + (s * f.radius * n[i]) / k);
+        if (onEdge(q, edges || {})) out.push(q);
+      }
+    }
+  }
+  return out;
+}
+
+const cache = new WeakMap(); // 模型 → 視圖方向 → 點
+
+/** 可以點選的模型點:稜線端點、孔的兩端圓心,給定視圖時加上圓柱輪廓端點 */
+export function vertices(snap, view = null) {
+  if (!cache.has(snap)) cache.set(snap, new Map());
+  const key = view ? direction(view).dir.join() : '';
+  if (!cache.get(snap).has(key)) cache.get(snap).set(key, collect(snap, view));
+  return cache.get(snap).get(key);
+}
+
+function collect(snap, view) {
+  const { edges, features } = snap;
   const found = new Map();
   const put = (q) => found.set(q.map((v) => v.toFixed(3)).join(), q.map(r4));
   const lines = edges?.lines || [];
@@ -27,6 +71,7 @@ export function vertices({ edges, features }) {
     for (const i of [g.start, g.start + g.count - 1]) put([lines[i * 3], lines[i * 3 + 1], lines[i * 3 + 2]]);
   }
   for (const h of features?.holes || []) { put(h.start); put(h.end); }
+  if (view) for (const q of silhouettes(view, snap)) put(q);
   return [...found.values()];
 }
 

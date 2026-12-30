@@ -633,8 +633,8 @@ export function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [], lines = [], page = null, cuts = null }) {
-  const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [], lines = [], page = null, cuts = null, noBom = false }) {
+  const rows = noBom ? [] : bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
   const tableHeight = holes.length ? holeTableSize(holes.length, PAPERS[paper][1]).height + 2 : 0;
@@ -663,8 +663,10 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   }
   const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sizes, own: Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, depth[x.id]])), ...room });
   // 新增的視圖放在空白處;放不下時 (比例為自動) 逐級縮小,直到全部不重疊
+  // 多頁時,放在別頁的視圖不佔空間
+  const drawnViews = (L) => (page?.total > 1 ? { ...L, views: Object.fromEntries(Object.entries(L.views).filter(([k]) => !hidden.includes(k))) } : L);
   const spotsFor = (L) => {
-    const blocked = occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
+    const blocked = occupied(drawnViews(L), depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
     return free.map((x) => {
       const e = extent(x.geo);
       const pad = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 5 : 0);
@@ -677,7 +679,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   // 投影視圖與剖面:依序擺放,彼此和其他視圖都不重疊
   const tiedPlaces = (L, spots) => {
     const views = Object.fromEntries(Object.entries(L.views).filter(([k]) => !['left', 'bottom'].includes(k) || aligned[k]));
-    const blocked = occupied({ ...L, views }, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
+    const blocked = occupied(drawnViews({ ...L, views }), depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
     for (const s of spots) if (s.at) blocked.push([s.at[0], s.at[1], s.at[0] + s.e.w * L.scale, s.at[1] + s.e.h * L.scale]);
     const out = new Map();
     const placed = { ...L.views };

@@ -44,3 +44,31 @@ test('自動尺寸一開始不會重複定義', () => {
   const snap = new Model(samplePart()).snapshot([]);
   assert.equal(redundant(autoDims(snap)).size, 0);
 });
+
+test('主視圖也能換頁,移到別頁的投影視圖標明來源', () => {
+  const model = new Model(samplePart());
+  const snap = model.snapshot([]);
+  const proj = { id: 'p', kind: 'proj', parent: 'front', sx: -1, sy: 0, off: 20, dir: [-1, 0, 0], x: [0, -1, 0] };
+  const extras = [{ ...proj, title: '左視圖', geo: project(model.current.shape, direction(proj)) }];
+  const args = { views: snap.views, dims: autoDims(snap), overrides: {}, paper: 'A3', title: {}, bbox: snap.bbox, features: snap.features, section: snap.section, extras };
+  const state = { extraViews: [proj], hiddenViews: [] };
+  setPage(state, 'right', 2);
+  setPage(state, 'p', 2);
+  assert.deepEqual(state.pageOf, { right: 2, p: 2 });
+  const [one, two] = [1, 2].map((n) => pageSheet(args, state, n));
+  const views = (s) => new Set(s.prims.map((q) => q.view).filter(Boolean));
+  assert.ok(views(one).has('front') && !views(one).has('right'));
+  assert.ok(views(two).has('right') && views(two).has('p') && !views(two).has('front'));
+  assert.ok(two.prims.some((q) => q.text === '左視圖 (自第 1 頁)'));
+  // 第 1 頁全部移走後遞補
+  for (const m of ['front', 'top', 'iso']) setPage(state, m, 2);
+  assert.equal(pageCount(state), 1);
+});
+
+test('移走的主視圖不佔第 2 頁的空間', () => {
+  const model = new Model(samplePart());
+  const snap = model.snapshot([]);
+  const extras = [['l', { kind: 'left' }], ['c', { kind: 'custom', az: 45, el: 30 }]].map(([id, v]) => ({ id, title: id, ...v, geo: project(model.current.shape, direction(v)) }));
+  const args = { views: snap.views, dims: autoDims(snap), overrides: {}, paper: 'A3', title: {}, bbox: snap.bbox, features: snap.features, section: snap.section, extras, hidden: [] };
+  assert.deepEqual(pageSheet(args, { extraViews: extras, pageOf: { l: 2, c: 2 } }, 2).crowded, []);
+});

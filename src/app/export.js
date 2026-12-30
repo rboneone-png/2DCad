@@ -4,6 +4,7 @@ import { app } from './state.js';
 import { toDxf } from '../dxf.js';
 import { call } from './client.js';
 import { setMode } from './interact.js';
+import { plainSvg } from './sheet-view.js';
 import { makePdf } from '../pdf.js';
 import { svgFile } from '../svg.js';
 import { sheet, autoDims } from '../drawing.js';
@@ -22,7 +23,15 @@ async function save(name, produce) {
     status(`儲存失敗:${e.message}`, true);
   }
 }
-$('#dxf').onclick = () => save(`${app.fileName}${pageCount(app.state) > 1 ? `-p${app.page}` : ''}.dxf`, () => toDxf(app.drawn.prims, app.drawn.scale));
+$('#dxf').onclick = () => {
+  if (pageCount(app.state) < 2) return save(`${app.fileName}.dxf`, () => toDxf(app.drawn.prims, app.drawn.scale));
+  return save(`${app.fileName}-dxf.zip`, () => zip(allPages().map((s, i) => ({ name: `${app.fileName}-p${i + 1}.dxf`, text: toDxf(s.prims, s.scale) }))));
+};
+// 多頁列印:另外排出每一頁 (按 Ctrl+P 也適用)
+window.addEventListener('beforeprint', () => {
+  if (app.snap && pageCount(app.state) > 1) $('#printPages').replaceChildren(...allPages().map(plainSvg));
+});
+window.addEventListener('afterprint', () => $('#printPages').replaceChildren());
 $('#stp').onclick = () => {
   if (app.busy) return;
   save(`${app.fileName}.step`, async () => (await call('step')).text);

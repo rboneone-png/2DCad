@@ -1,7 +1,7 @@
 // 右側的模型面板
 import { app } from './state.js';
 import { $, el } from './dom.js';
-import { commit } from './session.js';
+import { commit, commitView } from './session.js';
 import { exportParts } from './export.js';
 import { AXES, SCALES, fmt, ratio } from '../drawing.js';
 import { lengthInput, addStep, holeOp, moveOps } from './dim-panel.js';
@@ -11,7 +11,6 @@ import { EXTRA_KINDS } from '../extraviews.js';
 import { viewTitle } from '../projected.js';
 import { releaseDims } from '../viewaxes.js';
 import { pageOf, pageCount, setPage } from '../pages.js';
-import { addView } from './add-view.js';
 import { addAux, setMode } from './interact.js';
 import { viewer } from './render.js';
 
@@ -143,7 +142,7 @@ function viewList() {
         s.hiddenViews = off ? hidden.filter((v) => v !== name) : [...hidden, name];
       });
     };
-    box.append(el('label', {}, off ? `${title} (已刪除)` : title, button));
+    box.append(el('label', {}, off ? `${title} (已刪除)` : title, ...(off ? [] : [pageSelect(name)]), button));
   }
   // 使用者新增的視圖
   const extras = app.state.extraViews || [];
@@ -159,14 +158,7 @@ function viewList() {
       s.extraViews = s.extraViews.filter((x) => !gone.has(x.id));
       for (const id of gone) delete s.offsets[`view:${id}`];
     });
-    const count = pageCount(app.state);
-    const page = el('select', { className: 'viewPage', title: '放在哪一頁' }, ...Array.from({ length: Math.min(9, count + 1) }, (_, k) => el('option', { value: k + 1, textContent: `第 ${k + 1} 頁`, selected: k + 1 === pageOf(app.state, v.id) })));
-    page.addEventListener('change', () => {
-      const no = Number(page.value);
-      app.page = Math.min(no, count + 1);
-      commit((s) => setPage(s, v.id, no));
-    });
-    box.append(el('label', {}, `${viewTitle(v, extras)} #${i + 1}`, page, remove));
+    box.append(el('label', {}, `${viewTitle(v, extras)} #${i + 1}`, pageSelect(v.id), remove));
     if (app.drawn.crowded?.includes(v.id)) box.append(el('p', { className: 'warn', textContent: '這一頁放不下這個視圖,可改到下一頁。' }));
   }
   const kind = el('select', { id: 'addKind' }, ...Object.entries(EXTRA_KINDS).map(([value, textContent]) => el('option', { value, textContent })));
@@ -179,7 +171,7 @@ function viewList() {
   add.onclick = () => {
     const view = { id: `x${Date.now().toString(36)}`, kind: kind.value };
     if (view.kind === 'custom') Object.assign(view, { az: Number(az.value) || 0, el: Math.max(-90, Math.min(90, Number(tilt.value) || 0)) });
-    commit((s) => addView(s, view));
+    commitView(view);
   };
   const projected = el('button', { textContent: '投影視圖 (在圖面上點選)', id: 'addProjected', onclick: () => setMode('proj') });
   const section = el('button', { textContent: '剖面視圖 (在圖面上畫剖切線)', id: 'addSection', onclick: () => setMode('sec') });
@@ -189,6 +181,17 @@ function viewList() {
   box.append(section, el('label', {}, '新增視圖自動標尺寸', auto));
   box.append(projected, el('label', {}, '新增視圖', kind), angles, add);
   return box;
+}
+/** 視圖放在哪一頁 */
+function pageSelect(id) {
+  const count = pageCount(app.state);
+  const n = el('select', { className: 'viewPage', id: `page-${id}`, title: '放在哪一頁' }, ...Array.from({ length: Math.min(9, count + 1) }, (_, k) => el('option', { value: k + 1, textContent: `第 ${k + 1} 頁`, selected: k + 1 === pageOf(app.state, id) })));
+  n.addEventListener('change', () => {
+    const no = Number(n.value);
+    app.page = no;
+    commit((s) => setPage(s, id, no));
+  });
+  return n;
 }
 /** 視圖比例:三視圖連動,立體圖獨立 */
 function scaleBox() {
