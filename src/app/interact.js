@@ -8,7 +8,7 @@ import { app } from './state.js';
 import { findCurve, findSnap, SNAP_NAMES, isOnGeometry } from '../snap.js';
 import { num } from '../units.js';
 import { dataOf, modelData, renderSheet, findNote, ownNote } from './sheet-view.js';
-import { attachDim, shift } from '../reflines.js';
+import { attachDim, shift, stretch } from '../reflines.js';
 import { $, status, $$ } from './dom.js';
 import { toPaper, valueOf, dimPrims } from '../drawing.js';
 import { lineOrPoint, toLine, betweenLines, placeDim } from '../place.js';
@@ -486,28 +486,53 @@ function pickAt(x, y, slack) {
   }
   return view;
 }
-/** 拖曳參考線整條移動 (端點會吸附到模型的點);沒移動就是選取 */
+/** 拖曳參考線:抓端點改長度,抓中間整條移動 (端點都會吸附到模型的點);沒移動就是選取 */
 function dragLine(e, id) {
   const lines = app.lines;
   const line = lines.find((l) => l.id === id);
   const v = app.drawn.views[line.view];
   const start = paperPoint(e);
+  const grip = gestures.unit() * (e.pointerType === 'mouse' ? 10 : 22);
+  const far = (n) => Math.hypot(...toPaper(v, line[`p${n}`]).map((c, i) => c - start[i]));
+  const end = Math.min(far(1), far(2)) <= grip ? (far(1) <= far(2) ? 1 : 2) : 0;
   let to = null;
+  const near = (q, ev) => {
+    const hit = findSnap(modelData(line.view), q, (gestures.unit() * (ev.pointerType === 'mouse' ? 8 : 18)) / v.scale);
+    return hit && hit.type !== 'on' ? hit.p : null;
+  };
+  const round = (n) => Math.round(n * 100) / 100;
+  /** 端點的新位置:吸附到模型的點,否則接近水平或垂直時拉正 */
+  function tip(d, ev) {
+    const q = line[`p${end}`].map((c, i) => c + d[i]);
+    const hit = near(q, ev);
+    if (hit) return hit;
+    const other = line[`p${3 - end}`];
+    const [dx, dy] = [q[0] - other[0], q[1] - other[1]];
+    if (Math.abs(dy) < Math.abs(dx) * 0.07) q[1] = other[1];
+    if (Math.abs(dx) < Math.abs(dy) * 0.07) q[0] = other[0];
+    return q;
+  }
+  function moved(d, ev) {
+    for (const q of [line.p1, line.p2]) {
+      const hit = near([q[0] + d[0], q[1] + d[1]], ev);
+      if (hit) return shift(lines, id, [hit[0] - q[0], hit[1] - q[1]]);
+    }
+    return shift(lines, id, d);
+  }
   return {
     move(ev) {
       const p = paperPoint(ev);
       let d = [p[0] - start[0], p[1] - start[1]];
       if (!to && Math.hypot(...d) < 0.8) return;
-      d = d.map((n) => Math.round((n / v.scale) * 100) / 100);
-      const tol = (gestures.unit() * (ev.pointerType === 'mouse' ? 8 : 18)) / v.scale;
-      for (const end of [line.p1, line.p2]) {
-        const q = [end[0] + d[0], end[1] + d[1]];
-        const hit = findSnap(modelData(line.view), q, tol);
-        if (!hit || hit.type === 'on') continue;
-        d = [hit.p[0] - end[0], hit.p[1] - end[1]];
-        break;
-      }
-      to = shift(lines, id, d);
+      d = d.map((n) => round(n / v.scale));
+      if (end) {
+        const q = tip(d, ev);
+        const other = line[`p${3 - end}`];
+        const length = Math.hypot(q[0] - other[0], q[1] - other[1]);
+        if (length < 0.1) return; // 兩端不能疊在一起
+        to = stretch(lines, id, end, q);
+        status(`參考線長度 ${num(length, app.state.dimStyle)}`);
+      } else to = moved(d, ev);
       const keep = app.state.lines;
       app.state.lines = to.map((l) => ({ ...l }));
       renderSheet();

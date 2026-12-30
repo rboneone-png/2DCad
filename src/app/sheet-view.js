@@ -5,7 +5,7 @@ import { viewTitle } from '../projected.js';
 import { addedDims } from '../added.js';
 import { redundant } from '../redundant.js';
 import { app } from './state.js';
-import { autoDims, sheet } from '../drawing.js';
+import { autoDims, sheet, toPaper } from '../drawing.js';
 import { isOnGeometry, snapData } from '../snap.js';
 import { followManual, followTip, anchorPoint, followPoint } from '../anchor.js';
 import { at } from '../reflines.js';
@@ -123,6 +123,17 @@ export function renderSheet() {
       const grab = n.cloneNode();
       grab.setAttribute('class', p.balloon ? 'grab balloon' : p.view ? 'grab view' : 'grab');
       svg.append(grab);
+    }
+  }
+  // 選取的參考線:兩端的控制點
+  const line = app.lines.find((l) => l.id === app.selected);
+  const view = line && app.drawn.views[line.view];
+  if (view && !view.off) {
+    for (const p of [line.p1, line.p2]) {
+      const [x, y] = toPaper(view, p);
+      const n = svgEl('circle', { cx: x, cy: H - y, r: 1.2, class: 'handle' });
+      n.dataset.ref = line.id;
+      svg.append(n);
     }
   }
   svg.append(svgEl('g', { id: 'overlay' }));
