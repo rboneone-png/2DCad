@@ -8,6 +8,7 @@ import { boltCircles, mirrored, startAngle } from './patterns.js';
 import { toleranceClass, toleranceTable, TOL_WIDTH, TOL_HEIGHT } from './tolerance.js';
 import { autoDetails, movedDims } from './autodetail.js';
 import { turned } from './turned.js';
+import { placeProjected, spaced } from './projected.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 export const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -46,8 +47,8 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const gap = Math.max(38, first ? deep('front', 'left') + 16 : 0, first ? 0 : deep('top', 'right') + 8);
   // 新增的左/仰/後視圖依投影法排列:第三角法左視圖在左、仰視圖在下;第一角法相反;後視圖在最右
   const extra = custom.aligned || {};
-  const gapL = Math.max(30, deep('front', 'left') + 16, deep('top', 'left') + 16);
-  const gapB = Math.max(34, deep('front', 'bottom') + 26);
+  const gapL = custom.gapL ?? Math.max(30, deep('front', 'left') + 16, deep('top', 'left') + 16);
+  const gapB = custom.gapB ?? Math.max(34, deep('front', 'bottom') + 26);
   const place = (s) => {
     const at = (name, x, y, size = e[name]) => ({ name, x, y, scale: s, ...size });
     const out = {};
@@ -587,12 +588,22 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   // 左/仰/後視圖各取第一個做投影對齊;自訂角度與重複的放空白處
   const aligned = {};
   const free = [];
-  for (const x of extras) {
+  for (const x of extras.filter((v) => v.kind !== 'proj')) {
     if (['left', 'bottom', 'back'].includes(x.kind) && !aligned[x.kind]) aligned[x.kind] = x;
     else free.push(x);
   }
   const sizes = Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, extent(x.geo)]));
-  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sizes });
+  // 前視圖往左/下投影的視圖:版面先讓出空間
+  const room = {};
+  if (angle !== 'first') {
+    for (const x of extras.filter((v) => v.kind === 'proj' && v.parent === 'front' && !(v.sx && v.sy))) {
+      const [key, gap] = x.sy < 0 ? ['bottom', 'gapB'] : x.sx < 0 ? ['left', 'gapL'] : [];
+      if (!key || sizes[key]) continue;
+      sizes[key] = extent(x.geo);
+      room[gap] = spaced(x, depth);
+    }
+  }
+  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sizes, ...room });
   // 新增的視圖放在空白處;放不下時 (比例為自動) 逐級縮小,直到全部不重疊
   const spotsFor = (L) => {
     const blocked = occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
@@ -604,11 +615,18 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       return { e, at, w, h };
     });
   };
+  // 投影視圖也要留在圖框內
+  const projectedFit = (L) => extras.filter((x) => x.kind === 'proj' && L.views[x.parent]).every((x) => {
+    const P = L.views[x.parent];
+    const e = extent(x.geo);
+    const at = placeProjected(P, e, x.sx, x.sy, spaced(x, depth));
+    return at.x >= 10 && at.y >= 10 && at.x + e.w * P.scale <= L.W - 10 && at.y + e.h * P.scale <= L.H - 10;
+  });
   let L = arrange(viewScale.main);
   let spots = spotsFor(L);
   if (!viewScale.main) {
     for (const scale of SCALES.filter((v) => v < L.scale)) {
-      if (spots.every((x) => x.at)) break;
+      if (spots.every((x) => x.at) && projectedFit(L)) break;
       L = arrange(scale);
       spots = spotsFor(L);
     }
@@ -641,7 +659,22 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       below.add(x.id);
       L.views[x.id] = { ...v, name: x.id, x: v.x + dx, y: v.y + dy, dy };
     }
+    // 投影視圖:跟著主視圖,只能沿投影方向移動 (斜向的立體圖自由移動)
+    for (const x of extras.filter((v) => v.kind === 'proj')) {
+      const P = L.views[x.parent];
+      if (!P) continue;
+      const e = extent(x.geo);
+      const at = placeProjected(P, e, x.sx, x.sy, spaced(x, depth));
+      const [ox, oy] = offsets[`view:${x.id}`] || [0, 0];
+      const [dx, dy] = [x.sx ? ox : 0, x.sy ? oy : 0];
+      views[x.id] = x.geo;
+      titles[x.id] = x.title;
+      if (x.sy <= 0) below.add(x.id);
+      L.views[x.id] = { name: x.id, x: at.x + dx, y: at.y + dy, scale: P.scale, dy, ...e };
+    }
   }
+  // 只用來讓出空間的位置不畫
+  for (const key of ['left', 'bottom']) if (!aligned[key]) delete L.views[key];
   const prims = [];
   const noHidden = style?.hideAsm && features?.parts?.length > 1;
   for (const [name, v] of Object.entries(L.views)) {
@@ -816,5 +849,5 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     text([v.x + (v.w * v.scale) / 2 + dx, y + dy], `${name === cutName ? '剖面 A-A' : titles[name] || NAMES[name]}${own}`, 3, 'middle');
     prims.at(-1).label = name;
   }
-  return { ...L, prims, rows, details };
+  return { ...L, prims, rows, details, depth };
 }

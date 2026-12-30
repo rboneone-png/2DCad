@@ -139,3 +139,5 @@ svg polygon.preview, svg text.preview { fill: #e6007e; stroke: none; }
 @keyframes busy-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { #busy .left, #busy .right { animation: busy-in 1.2s ease-in-out infinite alternate; } }
 @media print { #busy { display: none !important; } }
+/* 投影視圖預覽 */
+svg .ghost { stroke: #1c64d9; stroke-width: .25; stroke-dasharray: 2 1; fill: none; pointer-events: none; }
