@@ -68,7 +68,8 @@ export function releaseDims(state, ids) {
     const map = gone.has(l.view) && viewMap(l.view, state.extraViews);
     return map ? { ...l, view: map.view, p1: toMain(map, l.p1), p2: toMain(map, l.p2) } : l;
   });
-  state.manual = state.manual.map((m) => {
+  // 斜向視圖的實長尺寸沒有其他視圖可放,跟著視圖刪除
+  state.manual = state.manual.filter((m) => !(m.q && gone.has(m.view) && !viewMap(m.view, state.extraViews))).map((m) => {
     if (!gone.has(m.view)) return m;
     const map = viewMap(m.view, state.extraViews);
     if (!map) return m;

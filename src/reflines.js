@@ -72,6 +72,20 @@ export const shift = (lines, id, delta) => lines.map((l) => (l.id === id ? move(
 /** 只移動一個端點 (end = 1 或 2) 到 p;另一端不動 */
 export const stretch = (lines, id, end, p) => lines.map((l) => (l.id === id ? move(l, end, [p[0] - l[`p${end}`][0], p[1] - l[`p${end}`][1]]) : l));
 
+/** 線的角度 (度,水平向右為 0,逆時針) */
+export const angleOf = (l) => ((Math.atan2(l.p2[1] - l.p1[1], l.p2[0] - l.p1[0]) * 180) / Math.PI + 360) % 360;
+
+/** 改角度:起點與長度不動 */
+export function turnLine(lines, id, degrees) {
+  return lines.map((l) => {
+    if (l.id !== id) return l;
+    const len = Math.hypot(l.p2[0] - l.p1[0], l.p2[1] - l.p1[1]);
+    const a = (degrees * Math.PI) / 180;
+    const to = [l.p1[0] + len * Math.cos(a), l.p1[1] + len * Math.sin(a)];
+    return move(l, 2, [to[0] - l.p2[0], to[1] - l.p2[1]]);
+  });
+}
+
 /** 整條線改長度:起點不動,沿原方向 */
 export function resize(lines, id, value) {
   return lines.map((l) => {

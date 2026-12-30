@@ -2,7 +2,7 @@
 import { app } from './state.js';
 import { AXES, valueOf, VIEW_AXES, fmt, label } from '../drawing.js';
 import { viewMap, toMain } from '../viewaxes.js';
-import { setLength, resize } from '../reflines.js';
+import { setLength, resize, angleOf, turnLine } from '../reflines.js';
 import { commit } from './session.js';
 import { el, $ } from './dom.js';
 import { THREAD_PITCH, TAP_DRILL, GDT_SYMBOLS } from '../annot.js';
@@ -196,6 +196,11 @@ function renderLinePanel(panel, line) {
     return true;
   };
   panel.append(el('label', {}, `長度 (${app.state.dimStyle.unit})`, lengthInput(length, apply, { id: 'lineLength' })));
+  const angle = el('input', { id: 'lineAngle', type: 'number', step: 5, value: Math.round(angleOf(line) * 100) / 100 });
+  angle.addEventListener('change', () => {
+    if (angle.value !== '') commit((s) => { s.lines = turnLine(app.lines, line.id, Number(angle.value)); });
+  });
+  panel.append(el('label', {}, '角度 (°)', angle));
   const remove = () => {
     app.selected = null;
     commit((s) => {

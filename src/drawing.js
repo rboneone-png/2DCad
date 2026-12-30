@@ -156,6 +156,35 @@ function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo, ex
   return out;
 }
 
+/**
+ * 投影視圖/剖面的位置:預設貼著主視圖,壓到別的視圖時沿投影方向往外移;
+ * 斜向的 (本來就自由擺放) 改找空位。clear = 有沒有找到不重疊的位置。
+ */
+function clearPlace(L, x, P, e, depth, blocked) {
+  const pad = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 3 : 2);
+  const [w, h] = [e.w * P.scale, e.h * P.scale];
+  const rect = (at) => [at.x - pad('left'), at.y - Math.max(9, pad('bottom') + 7), at.x + w + pad('right'), at.y + h + Math.max(9, pad('top') + 7)];
+  const free = (at) => {
+    const r = rect(at);
+    return at.x >= 10 && at.y >= 10 && at.x + w <= L.W - 10 && at.y + h <= L.H - 10
+      && !blocked.some((b) => r[0] < b[2] && b[0] < r[2] && r[1] < b[3] && b[1] < r[3]);
+  };
+  const off = spaced(x, depth);
+  const base = placeProjected(P, e, x.sx, x.sy, off);
+  const done = (at, clear) => ({ at, clear, rect: rect(at) });
+  if (free(base)) return done(base, true);
+  if (x.sx && x.sy) {
+    const r = rect(base);
+    const spot = freeSpot(r[2] - r[0], r[3] - r[1], L.W, L.H, blocked);
+    return spot ? done({ x: spot[0] + base.x - r[0], y: spot[1] + base.y - r[1] }, true) : done(base, false);
+  }
+  for (let more = 3; more <= 300; more += 3) {
+    const at = placeProjected(P, e, x.sx, x.sy, off + more);
+    if (free(at)) return done(at, true);
+  }
+  return done(base, false);
+}
+
 /** 剖切線:j = 固定的視圖座標 (0 = 直線), look = 觀察方向 */
 function sectionLine(v, j, u, look, letter, [before, after]) {
   const at = toPaper(v, j === 0 ? [u, v.lo[1]] : [v.lo[0], u])[j];
@@ -414,6 +443,7 @@ export function valueOf(d) {
   if (d.kind === 'r') return d.r;
   if (d.kind === 'note') return d.size;
   if (d.kind === 'ang') return d.a;
+  if (d.q) return Math.hypot(...d.q[0].map((v, i) => v - d.q[1][i])); // 斜向視圖:模型上兩點的實長
   const dx = d.p2[0] - d.p1[0];
   const dy = d.p2[1] - d.p1[1];
   return d.kind === 'h' ? Math.abs(dx) : d.kind === 'v' ? Math.abs(dy) : Math.hypot(dx, dy);
@@ -640,20 +670,33 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       return { e, at: spot && [spot[0] + pad('left'), spot[1] + pad('bottom')], w, h };
     });
   };
-  // 投影視圖也要留在圖框內
-  const projectedFit = (L) => extras.filter((x) => tied(x) && L.views[x.parent]).every((x) => {
-    const P = L.views[x.parent];
-    const e = extent(x.geo);
-    const at = placeProjected(P, e, x.sx, x.sy, spaced(x, depth));
-    return at.x >= 10 && at.y >= 10 && at.x + e.w * P.scale <= L.W - 10 && at.y + e.h * P.scale <= L.H - 10;
-  });
+  // 投影視圖與剖面:依序擺放,彼此和其他視圖都不重疊
+  const tiedPlaces = (L, spots) => {
+    const views = Object.fromEntries(Object.entries(L.views).filter(([k]) => !['left', 'bottom'].includes(k) || aligned[k]));
+    const blocked = occupied({ ...L, views }, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
+    for (const s of spots) if (s.at) blocked.push([s.at[0], s.at[1], s.at[0] + s.e.w * L.scale, s.at[1] + s.e.h * L.scale]);
+    const out = new Map();
+    const placed = { ...L.views };
+    for (const x of extras.filter(tied)) {
+      const P = placed[x.parent];
+      if (!P) continue;
+      const e = extent(x.geo);
+      const spot = clearPlace(L, x, P, e, depth, blocked);
+      blocked.push(spot.rect);
+      placed[x.id] = { ...spot.at, scale: P.scale, ...e };
+      out.set(x.id, spot);
+    }
+    return out;
+  };
   let L = arrange(viewScale.main);
   let spots = spotsFor(L);
+  let places = tiedPlaces(L, spots);
   if (!viewScale.main) {
     for (const scale of SCALES.filter((v) => v < L.scale)) {
-      if (spots.every((x) => x.at) && projectedFit(L)) break;
+      if (spots.every((x) => x.at) && [...places.values()].every((x) => x.clear)) break;
       L = arrange(scale);
       spots = spotsFor(L);
+      places = tiedPlaces(L, spots);
     }
   }
   shiftViews(L.views, offsets);
@@ -689,7 +732,10 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       const P = L.views[x.parent];
       if (!P) continue;
       const e = extent(x.geo);
-      const at = placeProjected(P, e, x.sx, x.sy, spaced(x, depth));
+      // 主視圖被拖過時跟著移動
+      const main = places.get(x.id);
+      const [mx, my] = offsets[`view:${x.parent}`] || [0, 0];
+      const at = main ? { x: main.at.x + mx, y: main.at.y + my } : placeProjected(P, e, x.sx, x.sy, spaced(x, depth));
       const [ox, oy] = offsets[`view:${x.id}`] || [0, 0];
       const [dx, dy] = [x.sx ? ox : 0, x.sy ? oy : 0];
       views[x.id] = x.geo;

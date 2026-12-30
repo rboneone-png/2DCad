@@ -9,6 +9,7 @@ import { findCurve, findSnap, SNAP_NAMES, isOnGeometry } from '../snap.js';
 import { num } from '../units.js';
 import { dataOf, modelData, renderSheet, findNote, ownNote } from './sheet-view.js';
 import { attachDim, shift, stretch } from '../reflines.js';
+import { isOblique, vertices, projectPoint } from '../oblique.js';
 import { $, status, $$ } from './dom.js';
 import { toPaper, valueOf, dimPrims } from '../drawing.js';
 import { lineOrPoint, toLine, betweenLines, placeDim } from '../place.js';
@@ -27,7 +28,20 @@ let hoverSnap = null;
 function targets() {
   const extras = app.state.extraViews || [];
   const added = NOTE_MODES[mode] ? [] : extras.map((x) => x.id).filter((id) => app.drawn.views[id] && viewMap(id, extras));
-  return ['front', 'top', 'right', ...added];
+  // 斜向視圖只能標兩點實長
+  const slanted = linear() ? extras.map((x) => x.id).filter((id) => app.drawn.views[id] && isOblique(id, extras)) : [];
+  return ['front', 'top', 'right', ...added, ...slanted];
+}
+/** 斜向視圖上最近的模型點 */
+function snap3d(name, q, tol) {
+  const view = app.state.extraViews.find((v) => v.id === name);
+  let best = null;
+  for (const at of vertices(app.snap)) {
+    const p = projectPoint(view, at);
+    const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    if (d <= tol && (!best || d < best.d)) best = { p, at, type: 'end', d };
+  }
+  return best && { p: best.p, at: best.at, type: best.type };
 }
 /** 指標位置 → 最近的鎖點 */
 function locate(e) {
@@ -47,6 +61,8 @@ function locate(e) {
     if (mode === 'dia' || mode === 'r') {
       const curve = findCurve(dataOf(name), q, tol / v.scale);
       hit = curve && { curve, p: curve.c, type: 'center' };
+    } else if (isOblique(name, app.state.extraViews)) {
+      hit = snap3d(name, q, tol / v.scale);
     } else {
       const data = dataOf(name);
       hit = findSnap(data, q, tol / v.scale);
@@ -374,7 +390,8 @@ function hover(e) {
 function placed(paper) {
   const v = app.drawn.views[draft.view];
   const c = [(paper[0] - v.x) / v.scale + v.lo[0], (paper[1] - v.y) / v.scale + v.lo[1]];
-  return placeDim(draft, mode, c, v.scale);
+  const dim = placeDim(draft, draft.q ? 'aligned' : mode, c, v.scale);
+  return draft.q ? { ...dim, q: draft.q } : dim;
 }
 function startPlacing(next) {
   draft = next;
@@ -396,7 +413,7 @@ function commitPick(hit) {
     const angle = c.t === 'arc' ? ((c.a0 + ((c.a1 - c.a0 + 360) % 360) / 2) * Math.PI) / 180 : undefined;
     addManual({ view: hit.view, kind: mode, c: c.c, r: c.r, angle });
   } else if (hit.line) pickLine(hit.view, hit.line);
-  else pickPoint(hit.view, hit.p);
+  else pickPoint(hit.view, hit.p, hit.at);
 }
 function pickLine(view, line) {
   if (!picks.length) { startPlacing({ view, p1: line[0], p2: line[1], line }); return; }
@@ -404,12 +421,12 @@ function pickLine(view, line) {
   if (!d || Math.hypot(d.p2[0] - d.p1[0], d.p2[1] - d.p1[1]) < 1e-6) { status('這個點在線上,請改選別的位置', true); drawOverlay(); return; }
   startPlacing({ view, ...d });
 }
-function pickPoint(view, p) {
-  picks.push({ view, p });
+function pickPoint(view, p, at) {
+  picks.push({ view, p, at });
   if (picks.length < 2) { $('#hint').textContent = '再點第二個點,或點一條線'; drawOverlay(); return; }
   const [a, b] = picks;
   if (valueOf({ kind: 'aligned', p1: a.p, p2: b.p }) < 1e-6) { picks = []; status('兩個點重合,請重新選', true); drawOverlay(); return; }
-  startPlacing({ view, p1: a.p, p2: b.p });
+  startPlacing({ view, p1: a.p, p2: b.p, ...(a.at && { q: [a.at, b.at], kind: 'aligned' }) });
 }
 function addManual(dim) {
   const id = `m${Date.now().toString(36)}`;
