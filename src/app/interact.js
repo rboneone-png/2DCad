@@ -5,8 +5,10 @@ import { call } from './client.js';
 import { viewMap } from '../viewaxes.js';
 import { VIEW_AXES, AXES } from '../drawing.js';
 import { app } from './state.js';
-import { findCurve, findSnap, SNAP_NAMES } from '../snap.js';
-import { dataOf, renderSheet, findNote, ownNote } from './sheet-view.js';
+import { findCurve, findSnap, SNAP_NAMES, isOnGeometry } from '../snap.js';
+import { num } from '../units.js';
+import { dataOf, modelData, renderSheet, findNote, ownNote } from './sheet-view.js';
+import { attachDim } from '../reflines.js';
 import { $, status, $$ } from './dom.js';
 import { toPaper, valueOf, dimPrims } from '../drawing.js';
 import { lineOrPoint, toLine, betweenLines, placeDim } from '../place.js';
@@ -66,6 +68,7 @@ export function drawOverlay() {
   if (!mode) return;
   if (mode === 'proj') { drawProjected(layer); return; }
   if (mode === 'sec') { drawCut(layer); return; }
+  if (mode === 'line') { drawLine(layer); return; }
   const u = gestures.unit();
   const screen = (view, p) => { const [x, y] = toPaper(app.drawn.views[view], p); return [x, app.drawn.H - y]; };
   const mark = (x, y, type) => {
@@ -291,7 +294,65 @@ function drawCut(layer) {
   for (const [c, d] of [[[0, 0], [w, 0]], [[w, 0], [w, h]], [[w, h], [0, h]], [[0, h], [0, 0]]]) line([pos.x + c[0], pos.y + c[1]], [pos.x + d[0], pos.y + d[1]]);
   for (const [s, t] of cut.geo?.cut?.flat() || []) line(toPaper(v, s), toPaper(v, t));
 }
+// ---- 參考線:點起點,再點終點 ----
+let ref = null; // { view, p1, end, snap }
+/** 離指標最近的可畫線視圖 (60 mm 內) */
+function viewNear([x, y]) {
+  const far = (v) => Math.hypot(Math.max(v.x - x, 0, x - v.x - v.w * v.scale), Math.max(v.y - y, 0, y - v.y - v.h * v.scale));
+  const near = targets().map((n) => app.drawn.views[n]).filter((v) => v && !v.off).sort((a, b) => far(a) - far(b))[0];
+  return near && far(near) <= 60 ? near.name : null;
+}
+/** 指標 → 線的端點:優先鎖點;終點接近水平或垂直時拉正 */
+function refPoint(e) {
+  const hit = locate(e);
+  if (hit && (!ref.view || hit.view === ref.view)) return { view: hit.view, p: hit.p, snap: hit };
+  const paper = paperPoint(e);
+  const view = ref.view || viewNear(paper);
+  if (!view) return null;
+  const p = viewPoint(app.drawn.views[view], paper).map((n) => Math.round(n * 100) / 100);
+  if (ref.p1) {
+    const [dx, dy] = [p[0] - ref.p1[0], p[1] - ref.p1[1]];
+    if (Math.abs(dy) < Math.abs(dx) * 0.07) p[1] = ref.p1[1];
+    if (Math.abs(dx) < Math.abs(dy) * 0.07) p[0] = ref.p1[0];
+  }
+  return { view, p };
+}
+function confirmLine(e) {
+  const at = refPoint(e);
+  if (!at) { status('請在視圖上或視圖旁邊點', true); return; }
+  if (!ref.p1) {
+    Object.assign(ref, { view: at.view, p1: at.p });
+    $('#hint').textContent = '點終點 (接近水平或垂直時自動拉正,Esc 取消)';
+    drawOverlay();
+    return;
+  }
+  if (Math.hypot(at.p[0] - ref.p1[0], at.p[1] - ref.p1[1]) < 1e-3) return;
+  const line = { id: `r${Date.now().toString(36)}`, view: ref.view, p1: ref.p1, p2: at.p };
+  setMode(null);
+  app.selected = line.id;
+  commit((s) => { s.lines = [...(s.lines || []), line]; });
+}
+function drawLine(layer) {
+  const u = gestures.unit();
+  const screen = (view, p) => { const [x, y] = toPaper(app.drawn.views[view], p); return [x, app.drawn.H - y]; };
+  const dot = ([x, y]) => { const c = svgEl('circle', { cx: x, cy: y, r: 4 * u, class: 'snap' }); c.style.strokeWidth = 1.5 * u; layer.append(c); };
+  if (ref.p1) dot(screen(ref.view, ref.p1));
+  if (!ref.end) return;
+  const b = screen(ref.end.view, ref.end.p);
+  if (ref.end.snap) dot(b);
+  if (!ref.p1) return;
+  const a = screen(ref.view, ref.p1);
+  layer.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'ghost' }));
+  const label = svgEl('text', { x: b[0] + 10 * u, y: b[1] - 10 * u, 'font-size': 13 * u, class: 'snapName' });
+  label.textContent = num(Math.hypot(ref.end.p[0] - ref.p1[0], ref.end.p[1] - ref.p1[1]), app.state.dimStyle);
+  layer.append(label);
+}
 function hover(e) {
+  if (mode === 'line') {
+    ref.end = e ? refPoint(e) : null;
+    drawOverlay();
+    return;
+  }
   if (mode === 'sec') {
     cut.over = e && !cut.parent ? viewUnder(paperPoint(e)) : null;
     cut.next = e && cut.parent && !cut.plane ? cutPlane(e) : null;
@@ -354,7 +415,9 @@ function addManual(dim) {
   const id = `m${Date.now().toString(36)}`;
   setMode(null);
   app.selected = id;
-  commit((s) => s.manual.push({ id, ...dim }));
+  // 端點落在參考線上時掛上去,改數值會改參考線
+  const linked = attachDim(app.lines || [], dim, (p) => isOnGeometry(modelData(dim.view), p));
+  commit((s) => s.manual.push({ id, ...linked }));
 }
 export function setMode(next) {
   mode = next;
@@ -366,12 +429,17 @@ export function setMode(next) {
   hoverSnap = null;
   proj = mode === 'proj' ? { parent: null, cache: {} } : null;
   cut = mode === 'sec' ? {} : null;
+  ref = mode === 'line' ? {} : null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : mode === 'sec' ? '在視圖上點剖切線的起點 (Esc 取消)' : mode === 'proj' ? '點一個視圖當主視圖 (Esc 取消)' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : mode === 'line' ? '在視圖上點參考線的起點 (Esc 取消)' : mode === 'sec' ? '在視圖上點剖切線的起點 (Esc 取消)' : mode === 'proj' ? '點一個視圖當主視圖 (Esc 取消)' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
   if (app.snap) renderSheet();
 }
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
 function startAction(e) {
+  if (mode === 'line') {
+    hover(e);
+    return { move: hover, end: confirmLine, cancel: () => drawOverlay() };
+  }
   if (mode === 'sec') {
     hover(e);
     return { move: hover, end: confirmCut, cancel: () => drawOverlay() };
@@ -396,6 +464,7 @@ function startAction(e) {
   }
   const hit = pickAt(e.clientX, e.clientY, e.pointerType === 'mouse' ? 0 : 14);
   if (!hit) return null;
+  if (hit.ref) return { end: () => { app.selected = hit.ref; render(); } };
   if (hit.move) return dragMove(e, hit.move);
   return hit.note ? dragNote(e, hit.note) : dragDim(e, hit.dim);
 }
@@ -411,6 +480,7 @@ function pickAt(x, y, slack) {
     const data = (n?.classList.contains('grab') ? n.previousSibling : n)?.dataset;
     if (data?.note) return { note: data.note };
     if (data?.dim) return { dim: data.dim };
+    if (data?.ref) return { ref: data.ref };
     if (data?.move && !data.move.startsWith('view:')) return { move: data.move };
     if (views && data?.move) view ||= { move: data.move };
   }

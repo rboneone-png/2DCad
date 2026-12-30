@@ -137,6 +137,10 @@ export function rotateAnnotations(state, axis) {
     if (Object.keys(rest).length) state.overrides[id] = rest;
     else delete state.overrides[id];
   };
+  state.lines = (state.lines || []).map(({ a1, a2, ...l }) => {
+    const [s, e] = [l.p1, l.p2].map((p) => turnPoint(l.view, p, axis));
+    return { ...l, view: s.view, p1: s.p, p2: e.p };
+  });
   state.manual = state.manual.map(({ a, a1, a2, ...m }) => {
     settings(m.id);
     if (m.c) {

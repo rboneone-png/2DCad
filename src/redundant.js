@@ -26,7 +26,7 @@ export function redundant(dims, overrides = {}, extras = []) {
   for (const d of dims) {
     const o = overrides[d.id] || {};
     const map = viewMap(d.view, extras);
-    if (d.ref || o.ref || o.deleted || !map || d.kind === 'ang' || d.kind === 'note') continue;
+    if (d.ref || d.l1 || d.l2 || o.ref || o.deleted || !map || d.kind === 'ang' || d.kind === 'note') continue;
     const text = label(d, o);
     if (d.c) {
       if (d.pitch) continue;

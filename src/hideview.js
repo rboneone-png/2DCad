@@ -49,7 +49,7 @@ export function moveDims(dims, hidden, views) {
     seen.add(key);
     const e = extent(views[view]);
     const [p1, p2] = ends.map((v) => attach(views[view], i === 0 ? [v, e.lo[1]] : [e.lo[0], v], i, SIDE[i]));
-    const { c, r, centers, angle, mirror, offset, outside, ...rest } = d;
+    const { c, r, centers, angle, mirror, offset, outside, l1, l2, ...rest } = d;
     moved.push({ ...rest, ...extra, view, kind, p1, p2, edge: i === 0 ? e.lo[1] : e.lo[0], out: -1, moved: true });
   }
 

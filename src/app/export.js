@@ -9,28 +9,25 @@ import { svgFile } from '../svg.js';
 import { sheet, autoDims } from '../drawing.js';
 import { zip } from '../zip.js';
 import { companyDefaults } from './title.js';
+import { saveFile, saveLater } from './save.js';
 
 // ---- 檔案 ----
-export function download(content, name, type) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  el('a', { href: url, download: name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-$('#dxf').onclick = () => download(toDxf(app.drawn.prims, app.drawn.scale), `${app.fileName}.dxf`, 'application/dxf');
-$('#stp').onclick = async () => {
-  if (app.busy) return;
-  const { text } = await call('step');
-  download(text, `${app.fileName}.step`, 'application/step');
-};
-$('#pdf').onclick = async () => {
-  setMode(null);
-  status('產生 PDF…');
+/** 存檔並在狀態列回報結果 */
+async function save(name, produce) {
   try {
-    download(await makePdf([app.drawn]), `${app.fileName}.pdf`, 'application/pdf');
-    status('已下載 PDF');
+    if (await saveFile(name, produce)) status(`已儲存 ${name}`);
   } catch (e) {
-    status(`PDF 產生失敗:${e.message},可改用「列印」`, true);
+    status(`儲存失敗:${e.message}`, true);
   }
+}
+$('#dxf').onclick = () => save(`${app.fileName}.dxf`, () => toDxf(app.drawn.prims, app.drawn.scale));
+$('#stp').onclick = () => {
+  if (app.busy) return;
+  save(`${app.fileName}.step`, async () => (await call('step')).text);
+};
+$('#pdf').onclick = () => {
+  setMode(null);
+  save(`${app.fileName}.pdf`, () => { status('產生 PDF…'); return makePdf([app.drawn]); });
 };
 $('#print').onclick = () => {
   setMode(null);
@@ -42,8 +39,11 @@ const exportFiles = async (s, name) => [
   { name: `${name}.pdf`, data: await makePdf([s]) },
 ];
 /** 組合件:每種零件各出一張圖,另附合併的 PDF */
-export async function exportParts() {
+export function exportParts() {
   if (app.busy) return;
+  save(`${app.fileName}-零件圖.zip`, drawParts);
+}
+async function drawParts() {
   app.busy = true;
   working(true);
   const out = [];
@@ -65,10 +65,7 @@ export async function exportParts() {
       out.push(...await exportFiles(s, name));
     }
     out.push({ name: `${app.fileName}-全部零件.pdf`, data: await makePdf(sheets) });
-    download(zip(out), `${app.fileName}-零件圖.zip`, 'application/zip');
-    status(`已產生 ${sheets.length} 個零件的圖`);
-  } catch (e) {
-    status(e.message, true);
+    return zip(out);
   } finally {
     app.busy = false;
     working(false);
@@ -124,6 +121,11 @@ $('#batch').addEventListener('change', async () => {
   temp?.terminate();
   working(false);
   if (failed.length) out.push({ name: '失敗清單.txt', text: failed.join('\n') });
-  download(zip(out), '2dcad-batch.zip', 'application/zip');
-  status(`批次完成:${files.length - failed.length} 個成功${failed.length ? `,${failed.length} 個失敗` : ''}`, failed.length > 0);
+  const summary = `批次完成:${files.length - failed.length} 個成功${failed.length ? `,${failed.length} 個失敗` : ''}`;
+  status(summary, failed.length > 0);
+  try {
+    if (!(await saveLater('2dcad-batch.zip', () => zip(out)))) status(`${summary},請按下方按鈕儲存`, failed.length > 0);
+  } catch (e) {
+    status(`儲存失敗:${e.message}`, true);
+  }
 });

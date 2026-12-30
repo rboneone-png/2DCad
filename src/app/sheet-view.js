@@ -7,20 +7,50 @@ import { redundant } from '../redundant.js';
 import { app } from './state.js';
 import { autoDims, sheet } from '../drawing.js';
 import { isOnGeometry, snapData } from '../snap.js';
-import { followManual, followTip } from '../anchor.js';
-import { viewMap, dimToMain, fromMain } from '../viewaxes.js';
+import { followManual, followTip, anchorPoint, followPoint } from '../anchor.js';
+import { at } from '../reflines.js';
+import { viewMap, dimToMain, toMain, fromMain } from '../viewaxes.js';
 import { svgEl, primNode } from '../svg.js';
 import { gestures, drawOverlay } from './interact.js';
 import { $ } from './dom.js';
 
 // ---- 圖面 ----
+/** 模型上的點:記下它指的東西 (寫回 holder[key]),模型改過後重新算座標 */
+function anchored(holder, key, view, map, p) {
+  const main = toMain(map, p);
+  if (!holder[key] && isOnGeometry(modelData(view), p)) holder[key] = anchorPoint(map.view, main, app.snap);
+  return holder[key] ? fromMain(map, followPoint(map.view, main, holder[key], app.snap).p) : p;
+}
+/** 參考線的端點若接在模型上,模型改過後一起移動 */
+function currentLines() {
+  return (app.state.lines || []).flatMap((l) => {
+    const map = viewMap(l.view, app.state.extraViews);
+    if (!map || !geoOf(l.view)) return [];
+    return [{ ...l, p1: anchored(l, 'a1', l.view, map, l.p1), p2: anchored(l, 'a2', l.view, map, l.p2) }];
+  });
+}
+/** 掛在參考線上的尺寸:線上的端點跟著線,另一端跟著模型 */
+function followOnLines(m, map) {
+  let stale = false;
+  const end = (n) => {
+    const ref = m[`l${n}`];
+    if (!ref) return anchored(m, `a${n}`, m.view, map, m[`p${n}`]);
+    const line = app.lines.find((l) => l.id === ref.id);
+    if (!line) stale = true;
+    return line ? at(line, ref.t) : m[`p${n}`];
+  };
+  const out = { ...m, p1: end(1), p2: end(2), stale };
+  if (m.gap !== undefined) Object.assign(out, { edge: out.p1[m.kind === 'h' ? 1 : 0] + m.gap, out: 0 });
+  return out;
+}
 /** 手動尺寸跟著模型走;新增視圖上的先換到主視圖座標比對,再換回來 */
 function follow(m) {
   const map = viewMap(m.view, app.state.extraViews);
   if (!map || !geoOf(m.view)) return null;
-  if (map.view === m.view) return followManual(m, app.snap, dataOf(m.view));
+  if (m.l1 || m.l2) return followOnLines(m, map);
+  if (map.view === m.view) return followManual(m, app.snap, modelData(m.view));
   const main = dimToMain(map, m);
-  const now = followManual(main, app.snap, dataOf(m.view), (p) => fromMain(map, p));
+  const now = followManual(main, app.snap, modelData(m.view), (p) => fromMain(map, p));
   Object.assign(m, main.a && { a: main.a }, main.a1 && { a1: main.a1, a2: main.a2 });
   if (m.c) return { ...m, c: fromMain(map, now.c), r: now.r, stale: now.stale };
   const out = { ...m, p1: fromMain(map, now.p1), p2: fromMain(map, now.p2), stale: now.stale };
@@ -30,6 +60,7 @@ function follow(m) {
 function currentDims() {
   const auto = autoDims(app.snap, { holeTable: app.state.holeTable, style: app.state.dimStyle });
   // 手動尺寸跟著所指的特徵;找不到原本指的東西、端點又不在圖形上時,以橘色提醒
+  app.lines = currentLines();
   const manual = app.state.manual.map(follow).filter(Boolean);
   // 新增視圖與剖面的自動尺寸
   const style = app.state.dimStyle;
@@ -46,10 +77,19 @@ function currentNotes() {
 }
 const snapCache = new WeakMap();
 const geoOf = (name) => app.snap.views[name] || app.snap.extras?.find((x) => x.id === name)?.geo;
-export function dataOf(name) {
+export function modelData(name) {
   const view = geoOf(name);
   if (!snapCache.has(view)) snapCache.set(view, snapData(view));
   return snapCache.get(view);
+}
+/** 鎖點用:模型圖形加上參考線 */
+export function dataOf(name) {
+  const data = modelData(name);
+  const lines = (app.lines || []).filter((l) => l.view === name);
+  if (!lines.length) return data;
+  const segments = lines.map((l) => [l.p1, l.p2]);
+  const points = lines.flatMap((l) => [{ p: l.p1, type: 'end' }, { p: l.p2, type: 'end' }, { p: at(l, 0.5), type: 'mid' }]);
+  return { ...data, points: [...data.points, ...points], segments: [...data.segments, ...segments], lines: [...data.lines, ...segments] };
 }
 /** 依 id 找註解;自動局部放大在使用者動它之前只存在於圖面上 */
 export const findNote = (id) => app.state.notes.find((n) => n.id === id) || app.drawn?.details.find((n) => n.id === id);
@@ -63,22 +103,23 @@ export function renderSheet() {
   app.dims = currentDims();
   const extras = app.state.extraViews || [];
   app.dups = redundant(app.dims, app.state.overrides, extras);
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, extras: (app.snap.extras || []).map((x) => ({ ...x, letter: sectionLetter(extras, x.id), title: viewTitle(x, extras) })) });
+  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, lines: app.lines, extras: (app.snap.extras || []).map((x) => ({ ...x, letter: sectionLetter(extras, x.id), title: viewTitle(x, extras) })) });
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
   for (const p of app.drawn.prims) {
-    const cls = [p.layer, app.selected && (p.dim === app.selected || p.note === app.selected) ? 'selected' : '', p.note ? 'userText' : '', p.override ? 'override' : '', p.stale ? 'stale' : '', app.dups.has(p.dim) ? 'dup' : ''].filter(Boolean).join(' ');
+    const cls = [p.layer, app.selected && (p.dim === app.selected || p.note === app.selected) ? 'selected' : '', p.note ? 'userText' : '', p.override ? 'override' : '', p.stale ? 'stale' : '', app.dups.has(p.dim) ? 'dup' : '', p.ref && app.selected === p.ref ? 'selected' : ''].filter(Boolean).join(' ');
     const n = primNode(p, H);
     if (!n) continue;
     n.setAttribute('class', cls);
     if (p.dim) n.dataset.dim = p.dim;
     if (p.note) n.dataset.note = p.note;
+    if (p.ref) n.dataset.ref = p.ref;
     // 可拖曳的物件:球標與視圖
     const move = p.balloon ? `bal:${p.balloon}` : p.label ? `label:${p.label}` : p.view ? `view:${p.view}` : null;
     if (move) n.dataset.move = move;
     svg.append(n);
-    if ((p.dim || p.note || move) && p.type !== 'text' && p.layer !== 'HATCH') {
+    if ((p.dim || p.note || p.ref || move) && p.type !== 'text' && p.layer !== 'HATCH') {
       const grab = n.cloneNode();
       grab.setAttribute('class', p.balloon ? 'grab balloon' : p.view ? 'grab view' : 'grab');
       svg.append(grab);
