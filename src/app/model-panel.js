@@ -7,8 +7,8 @@ import { AXES, SCALES, fmt, ratio } from '../drawing.js';
 import { lengthInput, addStep, holeOp, moveOps } from './dim-panel.js';
 import { num } from '../units.js';
 import { ORTHO } from '../hideview.js';
-import { EXTRA_KINDS, extraTitle } from '../extraviews.js';
-import { projectedTitle } from '../projected.js';
+import { EXTRA_KINDS } from '../extraviews.js';
+import { viewTitle } from '../projected.js';
 import { releaseDims } from '../viewaxes.js';
 import { addAux, setMode } from './interact.js';
 import { viewer } from './render.js';
@@ -153,7 +153,7 @@ function viewList() {
       s.extraViews = s.extraViews.filter((x) => !gone.has(x.id));
       for (const id of gone) delete s.offsets[`view:${id}`];
     });
-    box.append(el('label', {}, `${v.kind === 'proj' ? projectedTitle(v) : extraTitle(v)} #${i + 1}`, remove));
+    box.append(el('label', {}, `${viewTitle(v, extras)} #${i + 1}`, remove));
   }
   const kind = el('select', { id: 'addKind' }, ...Object.entries(EXTRA_KINDS).map(([value, textContent]) => el('option', { value, textContent })));
   const angle = (id, value) => el('input', { id, type: 'number', step: 15, value });
@@ -168,6 +168,11 @@ function viewList() {
     commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
   };
   const projected = el('button', { textContent: '投影視圖 (在圖面上點選)', id: 'addProjected', onclick: () => setMode('proj') });
+  const section = el('button', { textContent: '剖面視圖 (在圖面上畫剖切線)', id: 'addSection', onclick: () => setMode('sec') });
+  const auto = el('input', { type: 'checkbox', id: 'addDims', checked: app.state.dimStyle.addDims !== false });
+  auto.addEventListener('change', () => commit((s) => { s.dimStyle = { ...s.dimStyle, addDims: auto.checked }; }));
+  if (app.dups?.size) box.prepend(el('p', { className: 'warn', id: 'dupNote', textContent: `有 ${app.dups.size} 個重複定義的尺寸 (紅色)。點該尺寸可改為參考尺寸或刪除。` }));
+  box.append(section, el('label', {}, '新增視圖自動標尺寸', auto));
   box.append(projected, el('label', {}, '新增視圖', kind), angles, add);
   return box;
 }

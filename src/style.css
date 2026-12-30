@@ -99,6 +99,8 @@ svg polygon[data-dim] { cursor: move; }
 #sheet.placing svg * { cursor: crosshair !important; }
 svg .override { fill: #c1121f !important; }
 svg .stale { fill: #e07a00 !important; }
+svg line.dup { stroke: #d11; }
+svg text.dup, svg polygon.dup { fill: #d11 !important; }
 svg .selected { stroke: #1c64d9; }
 svg text.selected, svg text.DIM.selected, svg polygon.selected { fill: #1c64d9 !important; stroke: none; }
 svg .grab { stroke: transparent; stroke-width: 3; fill: none; cursor: move; }
@@ -118,7 +120,8 @@ svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: non
   svg .selected { stroke: #0b6b50; }
   #overlay { display: none; }
   svg .grab { display: none; }
-  svg .override, svg .stale, svg text.DIM, svg text.selected, svg text.userText.selected { fill: #111 !important; }
+  svg .override, svg .stale, svg text.DIM, svg text.selected, svg text.userText.selected, svg text.dup, svg polygon.dup { fill: #111 !important; }
+  svg line.dup { stroke: #111; }
 }
 
 #progress { width: 120px; }

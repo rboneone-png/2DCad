@@ -1,8 +1,9 @@
 // 鎖點、標註、拖曳與手勢
 import { extent } from '../drawing.js';
-import { parentSpec, projectedSpec, namedView, projectedTitle, placeProjected, aim, spaced } from '../projected.js';
+import { parentSpec, projectedSpec, namedView, projectedTitle, placeProjected, aim, spaced, sectionSide } from '../projected.js';
 import { call } from './client.js';
 import { viewMap } from '../viewaxes.js';
+import { VIEW_AXES, AXES } from '../drawing.js';
 import { app } from './state.js';
 import { findCurve, findSnap, SNAP_NAMES } from '../snap.js';
 import { dataOf, renderSheet, findNote, ownNote } from './sheet-view.js';
@@ -64,6 +65,7 @@ export function drawOverlay() {
   layer.replaceChildren();
   if (!mode) return;
   if (mode === 'proj') { drawProjected(layer); return; }
+  if (mode === 'sec') { drawCut(layer); return; }
   const u = gestures.unit();
   const screen = (view, p) => { const [x, y] = toPaper(app.drawn.views[view], p); return [x, app.drawn.H - y]; };
   const mark = (x, y, type) => {
@@ -206,7 +208,97 @@ async function confirmProjected(e) {
   const view = { id: `x${Date.now().toString(36)}`, kind: 'proj', parent, sx: a.sx, sy: a.sy, off: a.off, ...a.spec };
   await commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
 }
+// ---- 自訂剖面:點兩點畫剖切線 (水平或垂直),再移到要放的位置點一下 ----
+let cut = null; // { parent, a: 第一點, plane: {axis, at}, geo, at: 放置預覽, cursor }
+const viewPoint = (v, p) => [(p[0] - v.x) / v.scale + v.lo[0], (p[1] - v.y) / v.scale + v.lo[1]];
+/** 第一點吸附到圓心、端點等,方便剖過孔中心 */
+function cutStart(e) {
+  const p = paperPoint(e);
+  const parent = viewUnder(p);
+  if (!parent) return null;
+  const v = app.drawn.views[parent];
+  const q = viewPoint(v, p);
+  const hit = findSnap(dataOf(parent), q, (gestures.unit() * (e.pointerType === 'mouse' ? 10 : 22)) / v.scale);
+  return { parent, a: hit?.p || q };
+}
+/** 由第一點和指標決定剖切面 */
+function cutPlane(e) {
+  const v = app.drawn.views[cut.parent];
+  const q = viewPoint(v, paperPoint(e));
+  const j = Math.abs(q[1] - cut.a[1]) >= Math.abs(q[0] - cut.a[0]) ? 0 : 1; // 上下拉 = 直的剖切線
+  const map = viewMap(cut.parent, app.state.extraViews);
+  const i = VIEW_AXES[map.view][map.swap ? 1 - j : j];
+  return { j, axis: AXES[i], at: Math.round(map.s[j] * cut.a[j] * 1000) / 1000 };
+}
+function cutPlace(e) {
+  const P = app.drawn.views[cut.parent];
+  const size = cut.geo ? extent(cut.geo) : SIZE;
+  const p = paperPoint(e);
+  const a = aim(P, size, p);
+  if (!a) return null;
+  const map = viewMap(cut.parent, app.state.extraViews);
+  if (sectionSide(map, VIEW_AXES, a.sx, a.sy)(cut.plane.axis)) return { ...a, off: spaced({ ...a, parent: cut.parent }, app.drawn.depth), size };
+  const off = [p[0] - (P.x + (P.w * P.scale) / 2), p[1] - (P.y + (P.h * P.scale) / 2)].map((n) => Math.round(n * 10) / 10);
+  return { sx: 1, sy: 1, off, size };
+}
+async function confirmCut(e) {
+  if (!cut.parent) {
+    const start = cutStart(e);
+    if (!start) { status('請在前、上、右視圖內點剖切線的起點', true); return; }
+    Object.assign(cut, start);
+    $('#hint').textContent = '往上下拉 = 直的剖切線,往左右拉 = 橫的剖切線,點一下確定';
+    drawOverlay();
+    return;
+  }
+  if (!cut.plane) {
+    const plane = cutPlane(e);
+    const i = AXES.indexOf(plane.axis);
+    const { min, max } = app.snap.bbox;
+    if (!(plane.at > min[i] + 1e-3 && plane.at < max[i] - 1e-3)) { status('剖切線要切過零件內部', true); return; }
+    cut.plane = plane;
+    $('#hint').textContent = '移到剖面要放的位置,點一下確定 (Esc 取消)';
+    const mine = cut;
+    call('project', { view: { kind: 'section', axis: plane.axis, at: plane.at }, fast: app.state.fast }).then((geo) => {
+      mine.geo = geo;
+      if (cut === mine) drawOverlay();
+    }, (err) => status(err.message, true));
+    drawOverlay();
+    return;
+  }
+  const a = cutPlace(e);
+  if (!a) return;
+  const view = { id: `x${Date.now().toString(36)}`, kind: 'section', parent: cut.parent, axis: cut.plane.axis, at: cut.plane.at, sx: a.sx, sy: a.sy, off: a.off };
+  setMode(null);
+  await commit((s) => { s.extraViews = [...(s.extraViews || []), view]; });
+}
+function drawCut(layer) {
+  const H = app.drawn.H;
+  const line = (a, b) => layer.append(svgEl('line', { x1: a[0], y1: H - a[1], x2: b[0], y2: H - b[1], class: 'ghost' }));
+  const P = app.drawn.views[cut.parent || cut.over];
+  if (!P) return;
+  const [x1, y1] = [P.x + P.w * P.scale, P.y + P.h * P.scale];
+  if (!cut.parent) { for (const [a, b] of [[[P.x, P.y], [x1, P.y]], [[x1, P.y], [x1, y1]], [[x1, y1], [P.x, y1]], [[P.x, y1], [P.x, P.y]]]) line(a, b); return; }
+  const plane = cut.plane || cut.next;
+  const a = toPaper(P, cut.a);
+  if (!plane) { line([a[0] - 3, a[1]], [a[0] + 3, a[1]]); line([a[0], a[1] - 3], [a[0], a[1] + 3]); return; }
+  if (plane.j === 0) line([a[0], P.y - 5], [a[0], y1 + 5]);
+  else line([P.x - 5, a[1]], [x1 + 5, a[1]]);
+  const at = cut.plane && cut.at;
+  if (!at) return;
+  const pos = placeProjected(P, at.size, at.sx, at.sy, at.off);
+  const v = { ...pos, scale: P.scale, lo: at.size.lo };
+  const [w, h] = [at.size.w * P.scale, at.size.h * P.scale];
+  for (const [c, d] of [[[0, 0], [w, 0]], [[w, 0], [w, h]], [[w, h], [0, h]], [[0, h], [0, 0]]]) line([pos.x + c[0], pos.y + c[1]], [pos.x + d[0], pos.y + d[1]]);
+  for (const [s, t] of cut.geo?.cut?.flat() || []) line(toPaper(v, s), toPaper(v, t));
+}
 function hover(e) {
+  if (mode === 'sec') {
+    cut.over = e && !cut.parent ? viewUnder(paperPoint(e)) : null;
+    cut.next = e && cut.parent && !cut.plane ? cutPlane(e) : null;
+    cut.at = e && cut.plane ? cutPlace(e) : null;
+    drawOverlay();
+    return;
+  }
   if (mode === 'proj') {
     proj.over = e && !proj.parent ? viewUnder(paperPoint(e)) : null;
     proj.at = e ? aimed(e) : null;
@@ -273,12 +365,17 @@ export function setMode(next) {
   pendingTip = null;
   hoverSnap = null;
   proj = mode === 'proj' ? { parent: null, cache: {} } : null;
+  cut = mode === 'sec' ? {} : null;
   $$('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  $('#hint').textContent = !mode ? '' : mode === 'proj' ? '點一個視圖當主視圖 (Esc 取消)' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
+  $('#hint').textContent = !mode ? '' : mode === 'sec' ? '在視圖上點剖切線的起點 (Esc 取消)' : mode === 'proj' ? '點一個視圖當主視圖 (Esc 取消)' : NOTE_MODES[mode] ? (NOTE_MODES[mode].needsTip ? '先點要指向的位置 (Esc 取消)' : '點要放置的位置 (Esc 取消)') : mode === 'dia' || mode === 'r' ? '移到圓或圓弧上放開 (Esc 取消)' : '點一條線,或點第一個點 (Esc 取消)';
   if (app.snap) renderSheet();
 }
 /** 按下圖面時決定這次拖曳做什麼;回傳 null 表示平移畫面 */
 function startAction(e) {
+  if (mode === 'sec') {
+    hover(e);
+    return { move: hover, end: confirmCut, cancel: () => drawOverlay() };
+  }
   if (mode === 'proj') {
     hover(e);
     return { move: hover, end: confirmProjected, cancel: () => drawOverlay() };
@@ -333,7 +430,7 @@ function dragMove(e, key) {
       if (!to && Math.hypot(...d) < 0.8) return;
       // 投影對齊的視圖只能沿投影方向移動
       const extra = app.state.extraViews?.find((x) => key === `view:${x.id}`);
-      const proj2 = extra?.kind === 'proj' ? extra : null;
+      const proj2 = extra?.kind === 'proj' || extra?.kind === 'section' ? extra : null;
       const vertical = key === 'view:top' || extra?.kind === 'bottom' || (proj2 && !proj2.sx);
       const horizontal = key === 'view:right' || extra?.kind === 'left' || extra?.kind === 'back' || (proj2 && !proj2.sy);
       to = [before[0] + (vertical ? 0 : d[0]), before[1] + (horizontal ? 0 : d[1])];

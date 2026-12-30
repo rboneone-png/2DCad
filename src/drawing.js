@@ -9,6 +9,7 @@ import { toleranceClass, toleranceTable, TOL_WIDTH, TOL_HEIGHT } from './toleran
 import { autoDetails, movedDims } from './autodetail.js';
 import { turned } from './turned.js';
 import { placeProjected, spaced } from './projected.js';
+import { viewMap } from './viewaxes.js';
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 export const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -42,7 +43,8 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const first = angle === 'first';
   // 尺寸堆疊越多層,留白越大,才不會超出圖框或蓋到隔壁視圖
   const deep = (view, side) => depth[view]?.[side] || 0;
-  const left = Math.max(45, deep(first ? 'right' : 'front', 'left') + 18, first ? 0 : deep('top', 'left') + 18);
+  const own = custom.own || {};
+  const left = Math.max(45, deep(first ? 'right' : 'front', 'left') + 18, first ? 0 : deep('top', 'left') + 18, first ? 0 : Math.max(own.left?.left || 0, own.bottom?.left || 0) + 18);
   const bottom = Math.max(76, deep(first ? 'top' : 'front', 'bottom') + 32);
   const gap = Math.max(38, first ? deep('front', 'left') + 16 : 0, first ? 0 : deep('top', 'right') + 8);
   // 新增的左/仰/後視圖依投影法排列:第三角法左視圖在左、仰視圖在下;第一角法相反;後視圖在最右
@@ -66,7 +68,7 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
       if (extra.bottom) out.bottom = at('bottom', fx, out.front.y + e.front.h * s + gapB, extra.bottom);
     } else {
       const fx = extra.left ? left + lw + gapL : left;
-      const fy = Math.max(bottom, extra.bottom ? 30 + bh + gapB : 0);
+      const fy = Math.max(bottom, extra.bottom ? Math.max(30, (own.bottom?.bottom || 0) + 22) + bh + gapB : 0);
       out.front = at('front', fx, fy);
       out.top = at('top', fx, fy + e.front.h * s + gap);
       out.right = at('right', fx + e.front.w * s + gap, fy);
@@ -152,6 +154,25 @@ function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo, ex
   if (extra) out.push(extra);
   for (const n of notes) if (n.p) out.push([n.p[0] - 20, n.p[1] - 20, n.p[0] + 20, n.p[1] + 20]);
   return out;
+}
+
+/** 剖切線:j = 固定的視圖座標 (0 = 直線), look = 觀察方向 */
+function sectionLine(v, j, u, look, letter, [before, after]) {
+  const at = toPaper(v, j === 0 ? [u, v.lo[1]] : [v.lo[0], u])[j];
+  const from = Math.max(17, (j === 0 ? v.y : v.x) - before); // 不超出圖框
+  const to = (j === 0 ? v.y + v.h * v.scale : v.x + v.w * v.scale) + after;
+  const P = (s, t) => (j === 0 ? [t, s] : [s, t]); // s 沿剖切線, t 垂直於剖切線
+  // 中心線只畫過視圖本身,不穿過尺寸數字
+  const near = (j === 0 ? v.y : v.x) - 3;
+  const far = (j === 0 ? v.y + v.h * v.scale : v.x + v.w * v.scale) + 3;
+  const list = [{ type: 'line', a: P(near, at), b: P(far, at), layer: 'CENTER' }];
+  for (const [s, out] of [[from, -1], [to, 1]]) {
+    list.push({ type: 'line', a: P(s, at), b: P(s - out * 4, at), layer: 'OUTLINE' },
+      { type: 'line', a: P(s, at), b: P(s, at + look * 6), layer: 'DIM' },
+      { type: 'tri', pts: [P(s, at + look * 6), P(s - 0.8, at + look * 3), P(s + 0.8, at + look * 3)], layer: 'DIM' },
+      { type: 'text', p: P(s + out * 4, at - (j === 0 ? 0 : 1.5)), text: letter, h: 4, anchor: 'middle', rot: 0, layer: 'TEXT' });
+  }
+  return list;
 }
 
 export const toPaper = (v, [u, w]) => [v.x + (u - v.lo[0]) * v.scale, v.y + (w - v.lo[1]) * v.scale];
@@ -409,7 +430,8 @@ export function label(d, o = {}) {
   const fit = o.fit && !thread && d.kind !== 'r' && d.kind !== 'note' ? ` ${s?.unit === 'inch' ? o.fit : fitText(o.fit, valueOf(d))}` : '';
   const note = d.depth !== undefined ? ` DP${num(d.depth, s)}` : d.note;
   const even = d.even ? ' 均佈' : '';
-  return `${o.prefix ?? count}${body}${fit}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? `${note ?? ''}${even}`}`;
+  const full = `${o.prefix ?? count}${body}${fit}${o.tol ? ` ${o.tol}` : ''}${o.suffix ?? `${note ?? ''}${even}`}`;
+  return d.ref || o.ref ? `(${full})` : full;
 }
 
 const drag0 = (o) => Boolean(o.drag && (o.drag[0] || o.drag[1]));
@@ -588,7 +610,9 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   // 左/仰/後視圖各取第一個做投影對齊;自訂角度與重複的放空白處
   const aligned = {};
   const free = [];
-  for (const x of extras.filter((v) => v.kind !== 'proj')) {
+  // 投影視圖與剖面跟著主視圖放;其餘對齊前視圖或找空位
+  const tied = (v) => v.kind === 'proj' || v.kind === 'section';
+  for (const x of extras.filter((v) => !tied(v))) {
     if (['left', 'bottom', 'back'].includes(x.kind) && !aligned[x.kind]) aligned[x.kind] = x;
     else free.push(x);
   }
@@ -596,27 +620,28 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   // 前視圖往左/下投影的視圖:版面先讓出空間
   const room = {};
   if (angle !== 'first') {
-    for (const x of extras.filter((v) => v.kind === 'proj' && v.parent === 'front' && !(v.sx && v.sy))) {
+    for (const x of extras.filter((v) => tied(v) && v.parent === 'front' && !(v.sx && v.sy))) {
       const [key, gap] = x.sy < 0 ? ['bottom', 'gapB'] : x.sx < 0 ? ['left', 'gapL'] : [];
       if (!key || sizes[key]) continue;
       sizes[key] = extent(x.geo);
       room[gap] = spaced(x, depth);
     }
   }
-  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sizes, ...room });
+  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sizes, own: Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, depth[x.id]])), ...room });
   // 新增的視圖放在空白處;放不下時 (比例為自動) 逐級縮小,直到全部不重疊
   const spotsFor = (L) => {
     const blocked = occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
     return free.map((x) => {
       const e = extent(x.geo);
-      const [w, h] = [e.w * L.scale, e.h * L.scale + 9];
-      const at = freeSpot(w, h, L.W, L.H, blocked);
-      if (at) blocked.push([at[0], at[1], at[0] + w, at[1] + h]);
-      return { e, at, w, h };
+      const pad = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 5 : 0);
+      const [w, h] = [e.w * L.scale + pad('left') + pad('right'), e.h * L.scale + 9 + pad('bottom') + pad('top')];
+      const spot = freeSpot(w, h, L.W, L.H, blocked);
+      if (spot) blocked.push([spot[0], spot[1], spot[0] + w, spot[1] + h]);
+      return { e, at: spot && [spot[0] + pad('left'), spot[1] + pad('bottom')], w, h };
     });
   };
   // 投影視圖也要留在圖框內
-  const projectedFit = (L) => extras.filter((x) => x.kind === 'proj' && L.views[x.parent]).every((x) => {
+  const projectedFit = (L) => extras.filter((x) => tied(x) && L.views[x.parent]).every((x) => {
     const P = L.views[x.parent];
     const e = extent(x.geo);
     const at = placeProjected(P, e, x.sx, x.sy, spaced(x, depth));
@@ -660,7 +685,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       L.views[x.id] = { ...v, name: x.id, x: v.x + dx, y: v.y + dy, dy };
     }
     // 投影視圖:跟著主視圖,只能沿投影方向移動 (斜向的立體圖自由移動)
-    for (const x of extras.filter((v) => v.kind === 'proj')) {
+    for (const x of extras.filter(tied)) {
       const P = L.views[x.parent];
       if (!P) continue;
       const e = extent(x.geo);
@@ -710,6 +735,19 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     }
   }
   if (section && !L.views.top.off && !L.views[{ y: 'front', x: 'right', z: 'top' }[section.axis]].off) prims.push(...cutLine(section, L.views.top, toPaper, L.views.front, depth));
+
+  // 自訂剖面的剖切線
+  for (const x of extras.filter((v) => v.kind === 'section')) {
+    const P = L.views[x.parent];
+    const map = viewMap(x.parent, extras);
+    if (!P || P.off || !map || !L.views[x.id]) continue;
+    const k = VIEW_AXES[map.view].indexOf(AXES.indexOf(x.axis));
+    if (k < 0) continue;
+    const j = map.swap ? 1 - k : k;
+    const reach = (side) => Math.max(26, (depth[x.parent]?.[side] || 0) + 20);
+    const ends = j === 0 ? [reach('bottom'), reach('top')] : [reach('left'), reach('right')];
+    prims.push(...sectionLine(P, j, map.s[j] * x.at, { y: 1, x: -1, z: -1 }[x.axis] * map.s[j], x.letter, ends));
+  }
 
   const { W, H } = L;
   const visible = dims.filter((d) => !overrides[d.id]?.deleted && L.views[d.view] && !L.views[d.view].off).map((d) => ({ ...d, style }));
@@ -840,7 +878,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     // 有版次表時,左上角的名稱往下讓
     if (revisions.length && name !== 'iso' && y === H - 15) y = Math.min(y, H - 14 - (revisions.length + 1) * 5.5);
     if (name === 'iso') y = H - 15 - bomHeight - tableHeight;
-    if (titles[name]) y = below.has(name) ? v.y - 8 : v.y + v.h * v.scale + 4;
+    if (titles[name]) y = below.has(name) ? v.y - Math.max(8, (depth[name]?.bottom || 0) + 7) : v.y + v.h * v.scale + Math.max(4, (depth[name]?.top || 0) + 4);
     // 固定在頂端的名稱要跟著視圖上下移動 (其餘已隨 v.y 移動)
     if (name === 'iso' || y === H - 15) y += v.dy || 0;
     const [dx, dy] = offsets[`label:${name}`] || [0, 0]; // 使用者拖曳名稱

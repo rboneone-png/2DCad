@@ -1,6 +1,6 @@
 // 投影視圖:以某個視圖為主視圖,往滑鼠的方向投影出新視圖
 import { VIEWS } from './kernel.js';
-import { direction } from './extraviews.js';
+import { direction, extraTitle, sectionLetter } from './extraviews.js';
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (v) => { const k = Math.hypot(...v) || 1; return v.map((n) => Math.round((n / k) * 1e9) / 1e9 || 0); };
@@ -33,6 +33,23 @@ const NAMED = [['front', '前視圖'], ['top', '上視圖'], ['right', '右視�
 export const namedView = (spec) => NAMED.find((n) => same(n.dir, spec.dir) && same(n.x, spec.x)) || null;
 
 export const projectedTitle = (v) => namedView(v)?.title ?? (v.sx && v.sy ? '立體圖' : '投影視圖');
+
+/** 側欄與圖上的視圖名稱 */
+export function viewTitle(v, extras = []) {
+  if (v.kind === 'section') { const l = sectionLetter(extras, v.id); return `剖面 ${l}-${l}`; }
+  return v.kind === 'proj' ? projectedTitle(v) : extraTitle(v);
+}
+
+/** 剖面放在主視圖某一側時能不能投影對齊;不能就自由擺放 */
+export function sectionSide(map, mainAxes, sx, sy) {
+  const own = (i) => mainAxes[map.view][map.swap ? 1 - i : i];
+  return (axis) => {
+    const view = { y: 'front', x: 'right', z: 'top' }[axis];
+    if (sx && !sy) return own(1) === mainAxes[view][1] && map.s[1] > 0;
+    if (sy && !sx) return own(0) === mainAxes[view][0] && map.s[0] > 0;
+    return false;
+  };
+}
 
 /**
  * 紙面位置 (左下角)。P = 主視圖, e = 新視圖的範圍, off = 和主視圖的間距;

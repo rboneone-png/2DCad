@@ -95,6 +95,17 @@ export function renderDimPanel() {
   if (!d || app.state.overrides[d.id]?.deleted) return;
   const o = app.state.overrides[d.id] || {};
   panel.append(panelHead(`尺寸 ${label(d, o)}`));
+  const clash = app.dups?.get(d.id);
+  if (clash || o.ref) {
+    const toggle = el('button', { textContent: o.ref ? '取消參考尺寸' : '改為參考尺寸 (加括號)', id: 'asRef', onpointerdown: keepFocus });
+    toggle.onclick = () => commit((s) => {
+      const next = { ...s.overrides[d.id], ref: !o.ref };
+      if (!next.ref) delete next.ref;
+      s.overrides[d.id] = next;
+    });
+    if (clash) panel.append(el('p', { className: 'warn', id: 'dupWhy', textContent: `重複定義:這個長度已由 ${clash.join('、')} 決定。可改為參考尺寸,或刪除其中一個。` }));
+    panel.append(toggle);
+  }
   const edit = app.snap.features.parts.length > 1 ? null : editor(d);
   if (edit) {
     const apply = (v) => {
