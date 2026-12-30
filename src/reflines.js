@@ -69,6 +69,9 @@ export function setLength(lines, d, value) {
 /** 整條線平移 (拖曳);端點不再跟著原本的模型特徵 */
 export const shift = (lines, id, delta) => lines.map((l) => (l.id === id ? move(move(l, 1, delta), 2, delta) : l));
 
+/** 只移動一個端點 (end = 1 或 2) 到 p;另一端不動 */
+export const stretch = (lines, id, end, p) => lines.map((l) => (l.id === id ? move(l, end, [p[0] - l[`p${end}`][0], p[1] - l[`p${end}`][1]]) : l));
+
 /** 整條線改長度:起點不動,沿原方向 */
 export function resize(lines, id, value) {
   return lines.map((l) => {

@@ -113,7 +113,7 @@ svg text.snapName { fill: #e6007e; pointer-events: none; }
 svg .pick { stroke: #1c64d9; stroke-opacity: .3; fill: none; pointer-events: none; }
 
 @media print {
-  header, #tools, aside, #dimPanel, #hint, .saveNow { display: none !important; }
+  header, #tools, aside, #dimPanel, #hint, .saveNow, svg circle.handle { display: none !important; }
   body, main, #board, #canvas, #sheet { display: block; height: auto; min-height: 0; background: #fff; padding: 0; margin: 0; }
   #sheet svg { display: block; width: 100%; height: auto; max-height: 100vh; }
   svg .DIM, svg .CENTER, svg .HATCH { stroke: #111; }
@@ -147,3 +147,4 @@ svg polygon.preview, svg text.preview { fill: #e6007e; stroke: none; }
 /* 投影視圖預覽 */
 svg .ghost { stroke: #1c64d9; stroke-width: .25; stroke-dasharray: 2 1; fill: none; pointer-events: none; }
 .saveNow { position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); z-index: 30; background: #1c64d9; color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+svg circle.handle { fill: #fff; stroke: #e07a00; stroke-width: .4; cursor: move; }
