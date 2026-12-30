@@ -291,11 +291,30 @@ function auxFace({ face, n, p }) {
   };
 }
 
-// 用極小方塊求交,判斷點是否在實體內
+/** 同一個形狀、同一組參數只算一次 (組合件的精確投影一個視圖要好幾秒) */
+const memo = new WeakMap();
+function cached(shape, key, make) {
+  let map = memo.get(shape);
+  if (!map) memo.set(shape, map = new Map());
+  if (!map.has(key)) {
+    // 拖曳剖切位置之類會不斷產生新參數,只留最近的
+    if (map.size >= 40) map.delete(map.keys().next().value);
+    map.set(key, make());
+  }
+  return map.get(key);
+}
+
+// 用極小方塊求交,判斷點是否在實體內。組合件只需和外框包住該點的零件求交
 function inside(shape, p) {
   const h = 0.002;
-  const probe = makeBox(p.map((v) => v - h), p.map((v) => v + h));
-  return measureVolume(shape.intersect(probe, { simplify: false })) > (2 * h) ** 3 / 2;
+  const solids = cached(shape, 'solids', () => shape.solids.map((solid) => ({ solid, box: solid.boundingBox.bounds })));
+  const near = solids.filter(({ box: [min, max] }) => p.every((v, i) => v > min[i] - h && v < max[i] + h));
+  let volume = 0;
+  for (const { solid } of near) {
+    const probe = makeBox(p.map((v) => v - h), p.map((v) => v + h));
+    volume += measureVolume((solids.length > 1 ? solid : shape).intersect(probe, { simplify: false }));
+  }
+  return volume > (2 * h) ** 3 / 2;
 }
 
 function check(result, before, what) {
@@ -546,12 +565,15 @@ export function trimHidden(visible, hidden) {
 
 export function project(shape, name, fast = false) {
   const v = typeof name === 'string' ? VIEWS[name] : name;
-  if (fast) return fastProject(shape, v, name !== 'iso' && !v.pictorial);
-  const cam = new ProjectionCamera([0, 0, 0], v.dir, v.x);
-  const { visible, hidden } = makeProjectedEdges(shape, cam, name !== 'iso' && !v.pictorial);
-  const clean = (edges) => edges.map(edge2d).filter((g) => length2d(g) > 1e-3);
-  const vis = clean(visible);
-  return { visible: vis, hidden: trimHidden(vis, clean(hidden)) };
+  const lines = name !== 'iso' && !v.pictorial;
+  return cached(shape, JSON.stringify([v.dir, v.x, lines, fast]), () => {
+    if (fast) return fastProject(shape, v, lines);
+    const cam = new ProjectionCamera([0, 0, 0], v.dir, v.x);
+    const { visible, hidden } = makeProjectedEdges(shape, cam, lines);
+    const clean = (edges) => edges.map(edge2d).filter((g) => length2d(g) > 1e-3);
+    const vis = clean(visible);
+    return { visible: vis, hidden: trimHidden(vis, clean(hidden)) };
+  });
 }
 
 /**
@@ -559,6 +581,11 @@ export function project(shape, name, fast = false) {
  * 階梯剖面另帶 parts = [{ to, at }, …]:橫向座標到 to 為止使用 at 這個剖切位置。
  */
 export function sectionView(shape, section, fast = false) {
+  const { axis, at, parts } = section;
+  return cached(shape, JSON.stringify(['section', axis, at, parts, fast]), () => cutView(shape, section, fast));
+}
+
+function cutView(shape, section, fast) {
   const { axis } = section;
   const ai = AXES.indexOf(axis);
   const ui = axis === 'x' ? 1 : 0;
@@ -605,6 +632,10 @@ export function sectionView(shape, section, fast = false) {
 
 /** 爆炸圖:每個零件沿著離組合中心的方向移開。回傳組合後的形狀與各零件位移 */
 export function explode(shape, factor) {
+  return cached(shape, `explode ${factor}`, () => spread(shape, factor));
+}
+
+function spread(shape, factor) {
   const box = bbox(shape);
   const center = box.min.map((v, i) => (v + box.max[i]) / 2);
   const offsets = [];
