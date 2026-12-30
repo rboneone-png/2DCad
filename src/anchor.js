@@ -127,6 +127,10 @@ export function turnPoint(view, p, axis) {
 export function rotateAnnotations(state, axis) {
   // 新增視圖上的尺寸先換到主視圖再一起轉
   releaseDims(state, (state.extraViews || []).map((v) => v.id));
+  // 自訂剖面 (含由它投影的視圖) 綁定原本的位置,轉向後移除
+  const gone = new Set((state.extraViews || []).filter((v) => v.kind === 'section').map((v) => v.id));
+  for (const v of state.extraViews || []) if (gone.has(v.parent)) gone.add(v.id);
+  if (gone.size) state.extraViews = state.extraViews.filter((v) => !gone.has(v.id));
   // 拖曳過的位置在別的視圖不適用;公差等設定由 carryAnnotations 對應到轉向後的尺寸
   const settings = (id) => {
     const { drag, ...rest } = state.overrides[id] || {};

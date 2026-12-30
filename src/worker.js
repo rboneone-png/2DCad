@@ -1,7 +1,7 @@
 import opencascade from 'replicad-opencascadejs';
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { setOC } from 'replicad';
-import { loadStep, project } from './kernel.js';
+import { loadStep, project, sectionView } from './kernel.js';
 import { direction } from './extraviews.js';
 import { stepNames } from './names.js';
 import { Model } from './model.js';
@@ -33,10 +33,14 @@ ready.catch(() => {});
 let model;
 
 let names = [];
+const geometry = (shape, view, fast) => (view.kind === 'section' ? sectionView(shape, view, fast) : project(shape, direction(view), fast));
 const snapshot = (steps, section, explode, auto, fast, extra = []) => {
   const snap = model.snapshot(steps, section, explode, auto, fast);
   const { shape } = model.current;
-  const extras = extra.map((e) => ({ ...e, geo: project(shape, direction(e), fast) }));
+  const extras = extra.flatMap((e) => {
+    // 模型改過後剖切位置可能落在零件外,那個剖面就不畫
+    try { return [{ ...e, geo: geometry(shape, e, fast) }]; } catch (err) { if (e.kind === 'section') return []; throw err; }
+  });
   return { ...snap, extras, names, mesh: shape.mesh({ tolerance: 0.1, angularTolerance: 15 }), edges: shape.meshEdges({ tolerance: 0.1 }) };
 };
 
@@ -56,7 +60,7 @@ const commands = {
     return new Model(solid.clone()).snapshot([], null, 0, auto, fast);
   },
   // 投影視圖的預覽
-  project: ({ view, fast }) => project(model.current.shape, direction(view), fast),
+  project: ({ view, fast }) => geometry(model.current.shape, view, fast),
   step: async () => ({ text: await model.current.shape.blobSTEP().text() }),
 };
 

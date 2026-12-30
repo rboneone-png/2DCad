@@ -1,7 +1,9 @@
 // 由目前狀態畫出圖紙
 import { moveDims } from '../hideview.js';
-import { extraTitle } from '../extraviews.js';
-import { projectedTitle } from '../projected.js';
+import { sectionLetter } from '../extraviews.js';
+import { viewTitle } from '../projected.js';
+import { addedDims } from '../added.js';
+import { redundant } from '../redundant.js';
 import { app } from './state.js';
 import { autoDims, sheet } from '../drawing.js';
 import { isOnGeometry, snapData } from '../snap.js';
@@ -29,8 +31,12 @@ function currentDims() {
   const auto = autoDims(app.snap, { holeTable: app.state.holeTable, style: app.state.dimStyle });
   // 手動尺寸跟著所指的特徵;找不到原本指的東西、端點又不在圖形上時,以橘色提醒
   const manual = app.state.manual.map(follow).filter(Boolean);
+  // 新增視圖與剖面的自動尺寸
+  const style = app.state.dimStyle;
+  const extra = style.addDims === false ? { dims: [], drop: new Set() }
+    : addedDims(app.state.extraViews || [], auto, app.snap, app.state.hiddenViews || [], style.asm && app.snap.features.parts.length > 1);
   // 刪除的視圖上的尺寸改標到其他視圖
-  const out = moveDims([...auto, ...manual].map((d) => ({ ...d, style: app.state.dimStyle })), app.state.hiddenViews || [], app.snap.views);
+  const out = moveDims([...auto.filter((d) => !extra.drop.has(d.id)), ...extra.dims, ...manual].map((d) => ({ ...d, style: app.state.dimStyle })), app.state.hiddenViews || [], app.snap.views);
   app.unplaced = out.unplaced;
   return out.dims;
 }
@@ -55,12 +61,14 @@ export function ownNote(s, id) {
 }
 export function renderSheet() {
   app.dims = currentDims();
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, extras: (app.snap.extras || []).map((x) => ({ ...x, title: x.kind === 'proj' ? projectedTitle(x) : extraTitle(x) })) });
+  const extras = app.state.extraViews || [];
+  app.dups = redundant(app.dims, app.state.overrides, extras);
+  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, extras: (app.snap.extras || []).map((x) => ({ ...x, letter: sectionLetter(extras, x.id), title: viewTitle(x, extras) })) });
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));
   for (const p of app.drawn.prims) {
-    const cls = [p.layer, app.selected && (p.dim === app.selected || p.note === app.selected) ? 'selected' : '', p.note ? 'userText' : '', p.override ? 'override' : '', p.stale ? 'stale' : ''].filter(Boolean).join(' ');
+    const cls = [p.layer, app.selected && (p.dim === app.selected || p.note === app.selected) ? 'selected' : '', p.note ? 'userText' : '', p.override ? 'override' : '', p.stale ? 'stale' : '', app.dups.has(p.dim) ? 'dup' : ''].filter(Boolean).join(' ');
     const n = primNode(p, H);
     if (!n) continue;
     n.setAttribute('class', cls);
