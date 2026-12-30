@@ -25,7 +25,12 @@ export function extent(geo) {
   const put = (x, y) => { lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); };
   for (const g of [...geo.visible, ...geo.hidden]) {
     if (g.p) g.p.forEach(([x, y]) => put(x, y));
-    else { put(g.c[0] - g.r, g.c[1] - g.r); put(g.c[0] + g.r, g.c[1] + g.r); }
+    else if (g.t === 'arc') {
+      // 只算圓弧實際走過的部分;當整圓算會把視圖撐大,投影就對不齊
+      const sweep = (((g.a1 - g.a0) % 360) + 360) % 360;
+      const quarters = [0, 90, 180, 270].filter((a) => (((a - g.a0) % 360) + 360) % 360 <= sweep);
+      for (const a of [g.a0, g.a1, ...quarters]) put(g.c[0] + g.r * Math.cos((a * Math.PI) / 180), g.c[1] + g.r * Math.sin((a * Math.PI) / 180));
+    } else { put(g.c[0] - g.r, g.c[1] - g.r); put(g.c[0] + g.r, g.c[1] + g.r); }
   }
   return { lo, hi, w: hi[0] - lo[0], h: hi[1] - lo[1] };
 }
@@ -62,7 +67,7 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const x0 = first ? front.x + front.w * scale + gap : Math.max(right.x, top.x + top.w * scale + deep('top', 'right') + 6);
   const y0 = first ? front.y : top.y;
   const box = [x0, y0, W - 15, Math.max(y0 + 30, H - 18 - reserve)];
-  const isoScale = custom.iso || Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
+  const isoScale = custom.iso || (custom.crowded ? 0.6 : 1) * Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
   const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, (box[1] + box[3] - e.iso.h * isoScale) / 2, isoScale);
   return { W, H, scale, views: { front, top, right, iso } };
 }
@@ -91,6 +96,20 @@ function dimDepth(dims) {
     out[d.view][side] = Math.max(out[d.view][side] || 0, Math.abs(d.out));
   }
   return out;
+}
+
+/** 找不重疊的位置 (左下角),越靠圖紙右側中段越好;放不下回傳 null */
+function freeSpot(w, h, W, H, blocked) {
+  const want = [W * 0.7, H * 0.45];
+  let best = null;
+  for (let x = 12; x + w <= W - 12; x += 4) {
+    for (let y = 12; y + h <= H - 12; y += 4) {
+      if (blocked.some((b) => x < b[2] && b[0] < x + w && y < b[3] && b[1] < y + h)) continue;
+      const far = Math.hypot(x + w / 2 - want[0], y + h / 2 - want[1]);
+      if (!best || far < best.far) best = { far, p: [x, y] };
+    }
+  }
+  return best?.p ?? null;
 }
 
 /** 版面上已有東西的矩形,自動放大圖要避開 */
@@ -533,17 +552,50 @@ export function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [] }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [] }) {
   const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
   const tableHeight = holes.length ? holeTableSize(holes.length, PAPERS[paper][1]).height + 2 : 0;
   const revisions = revisionRows(title.revisions);
   const depth = dimDepth(dims.filter((d) => !overrides[d.id]?.deleted));
-  const L = layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, viewScale);
+  const arrange = (main) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: extras.length > 0 });
+  // 新增的視圖放在空白處;放不下時 (比例為自動) 逐級縮小,直到全部不重疊
+  const spotsFor = (L) => {
+    const blocked = occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
+    return extras.map((x) => {
+      const e = extent(x.geo);
+      const [w, h] = [e.w * L.scale, e.h * L.scale + 9];
+      const at = freeSpot(w, h, L.W, L.H, blocked);
+      if (at) blocked.push([at[0], at[1], at[0] + w, at[1] + h]);
+      return { e, at, w, h };
+    });
+  };
+  let L = arrange(viewScale.main);
+  let spots = spotsFor(L);
+  if (!viewScale.main) {
+    for (const scale of SCALES.filter((v) => v < L.scale)) {
+      if (spots.every((x) => x.at)) break;
+      L = arrange(scale);
+      spots = spotsFor(L);
+    }
+  }
   shiftViews(L.views, offsets);
   // 刪除的視圖仍保留位置 (投影對齊用),只是不畫
   for (const name of hidden) if (L.views[name]) L.views[name].off = true;
+  // 新增的視圖:和三視圖同比例,預設放在空白處,可拖曳
+  const titles = {};
+  if (extras.length) {
+    views = { ...views };
+    for (const [i, x] of extras.entries()) {
+      const { e, at, w, h } = spots[i];
+      const [px, py] = at ?? [(L.W - w) / 2, (L.H - h) / 2]; // 指定的比例太大時放中間,由使用者拖曳
+      const [dx, dy] = offsets[`view:${x.id}`] || [0, 0];
+      views[x.id] = x.geo;
+      titles[x.id] = x.title;
+      L.views[x.id] = { name: x.id, x: px + dx, y: py + dy, scale: L.scale, ...e };
+    }
+  }
   const prims = [];
   const noHidden = style?.hideAsm && features?.parts?.length > 1;
   for (const [name, v] of Object.entries(L.views)) {
@@ -708,12 +760,13 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     // 有版次表時,左上角的名稱往下讓
     if (revisions.length && name !== 'iso' && y === H - 15) y = Math.min(y, H - 14 - (revisions.length + 1) * 5.5);
     if (name === 'iso') y = H - 15 - bomHeight - tableHeight;
+    if (titles[name]) y = v.y + v.h * v.scale + 4;
     // 固定在頂端的名稱要跟著視圖上下移動 (其餘已隨 v.y 移動)
     if (name === 'iso' || y === H - 15) y += v.dy || 0;
     const [dx, dy] = offsets[`label:${name}`] || [0, 0]; // 使用者拖曳名稱
     // 比例和標題欄不同的視圖要另外註明
     const own = name === 'iso' && viewScale.iso ? ` (${ratio(v.scale)})` : '';
-    text([v.x + (v.w * v.scale) / 2 + dx, y + dy], `${name === cutName ? '剖面 A-A' : NAMES[name]}${own}`, 3, 'middle');
+    text([v.x + (v.w * v.scale) / 2 + dx, y + dy], `${name === cutName ? '剖面 A-A' : titles[name] || NAMES[name]}${own}`, 3, 'middle');
     prims.at(-1).label = name;
   }
   return { ...L, prims, rows, details };

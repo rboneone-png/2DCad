@@ -545,7 +545,7 @@ export function trimHidden(visible, hidden) {
 }
 
 export function project(shape, name, fast = false) {
-  const v = VIEWS[name];
+  const v = typeof name === 'string' ? VIEWS[name] : name;
   if (fast) return fastProject(shape, v, name !== 'iso');
   const cam = new ProjectionCamera([0, 0, 0], v.dir, v.x);
   const { visible, hidden } = makeProjectedEdges(shape, cam, name !== 'iso');

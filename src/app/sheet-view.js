@@ -1,5 +1,6 @@
 // 由目前狀態畫出圖紙
 import { moveDims } from '../hideview.js';
+import { extraTitle } from '../extraviews.js';
 import { app } from './state.js';
 import { autoDims, sheet } from '../drawing.js';
 import { isOnGeometry, snapData } from '../snap.js';
@@ -38,7 +39,7 @@ export function ownNote(s, id) {
 }
 export function renderSheet() {
   app.dims = currentDims();
-  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced });
+  app.drawn = sheet({ views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, extras: (app.snap.extras || []).map((x) => ({ id: x.id, geo: x.geo, title: extraTitle(x) })) });
   const { W, H } = app.drawn;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}` });
   svg.append(svgEl('rect', { width: W, height: H, class: 'paper' }));

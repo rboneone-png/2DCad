@@ -27,13 +27,13 @@ export async function commit(change) {
   return true;
 }
 async function apply(next) {
-  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode, s.autoSection, s.fast]);
+  const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode, s.autoSection, s.fast, s.extraViews]);
   if (geometry(next) === geometry(app.state)) return true;
   app.busy = true;
   working(true);
   status('計算中…');
   try {
-    app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode, auto: next.autoSection, fast: next.fast });
+    app.snap = await call('build', { steps: next.steps, section: next.section, explode: next.explode, auto: next.autoSection, fast: next.fast, extra: next.extraViews });
     viewer.show(app.snap);
     status('完成');
     return true;
@@ -92,7 +92,7 @@ export async function load(text, name, saved, fast = Boolean(saved?.fast)) {
   $('#cancel').onclick = () => { cancelled = true; restart(); };
   $('#fast').onclick = () => { cancelled = true; retry = true; restart(); };
   try {
-    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode, auto: saved ? saved.autoSection === true : true, fast });
+    const res = await call('load', { text, steps: saved?.steps, section: saved?.section, explode: saved?.explode, auto: saved ? saved.autoSection === true : true, fast, extra: saved?.extraViews });
     app.snap = res;
     app.source = res.source;
     app.fileName = name;
@@ -119,7 +119,7 @@ export async function load(text, name, saved, fast = Boolean(saved?.fast)) {
       $('#cancel').hidden = true;
       clearInterval(timer);
       if (!retry) {
-        await call('load', { text: app.source, steps: app.state.steps, section: app.state.section, explode: app.state.explode, auto: app.state.autoSection, fast: app.state.fast });
+        await call('load', { text: app.source, steps: app.state.steps, section: app.state.section, explode: app.state.explode, auto: app.state.autoSection, fast: app.state.fast, extra: app.state.extraViews });
         status('已取消,保留原本的圖');
       }
     }
