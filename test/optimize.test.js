@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { init } from './setup.js';
 import { Model } from '../src/model.js';
 import { project, sectionView } from '../src/kernel.js';
-import { sheet, valueOf, extent } from '../src/drawing.js';
+import { sheet, valueOf, extent, autoDims } from '../src/drawing.js';
 import { direction } from '../src/extraviews.js';
 import { rotateAnnotations } from '../src/anchor.js';
 import { releaseDims } from '../src/viewaxes.js';
@@ -26,7 +26,10 @@ test('多個剖面與投影視圖不互相重疊', () => {
   const extras = list.map((v) => ({ ...v, title: v.id, letter: 'B', geo: sectionView(shape, v) }));
   const s = sheet({ views: snap.views, dims: [], overrides: {}, paper: 'A2', title: {}, bbox: snap.bbox, extras });
   const all = Object.values(s.views).filter((v) => !v.off);
-  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(!hit(box(a), box(b)), `${a.name} 和 ${b.name} 重疊`);
+  // 重疊的一定要回報 (使用者新增時會自動換頁),不靠把整張圖縮得很小來硬塞
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(!hit(box(a), box(b)) || s.crowded.includes(a.name) || s.crowded.includes(b.name), `${a.name} 和 ${b.name} 重疊卻沒回報`);
+  const alone = sheet({ views: snap.views, dims: [], overrides: {}, paper: 'A2', title: {}, bbox: snap.bbox });
+  assert.ok(s.scale >= alone.scale / 4, `${alone.scale} → ${s.scale}`);
 });
 
 test('模型轉向後自訂剖面保留並跟著轉', () => {
@@ -91,4 +94,16 @@ test('斜向視圖可點圓柱的外形輪廓端點', () => {
   const ends = project(model.current.shape, direction(view)).visible.filter((g) => g.t === 'line').map((g) => g.p[0]);
   const missed = ends.filter((e) => !flat.some((p) => Math.hypot(p[0] - e[0], p[1] - e[1]) < 0.05));
   assert.equal(missed.length, 0, `${missed.length} 個端點點不到`);
+});
+
+test('避不開重疊時不把整張圖縮得很小 (舊專案開啟不走樣)', () => {
+  const model = new Model(samplePart());
+  const snap = model.snapshot([]);
+  const shape = model.current.shape;
+  const proj = { id: 'p', kind: 'proj', parent: 'front', sx: -1, sy: 0, off: 29, dir: [-1, 0, 0], x: [0, -1, 0] };
+  const extras = [{ id: 'l', kind: 'left', title: 'l', geo: project(shape, direction({ kind: 'left' })) }, { ...proj, title: 'p', geo: project(shape, direction(proj)) }];
+  const args = { views: snap.views, dims: autoDims(snap), overrides: {}, paper: 'A3', title: {}, bbox: snap.bbox, features: snap.features };
+  const without = sheet({ ...args, extras: extras.slice(0, 1) });
+  const with2 = sheet({ ...args, extras });
+  assert.ok(with2.scale >= without.scale / 2, `${without.scale} → ${with2.scale}`);
 });
