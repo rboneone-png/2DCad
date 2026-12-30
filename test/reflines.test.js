@@ -1,7 +1,7 @@
 // 參考線:掛尺寸、改數值
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachDim, setLength, resize, at } from '../src/reflines.js';
+import { attachDim, setLength, resize, shift, at } from '../src/reflines.js';
 import { rotateAnnotations } from '../src/anchor.js';
 import { releaseDims } from '../src/viewaxes.js';
 
@@ -24,6 +24,11 @@ test('只有一端在線上:整條線平移', () => {
   assert.deepEqual([moved.p1, moved.p2], [[15, 0], [45, 40]]);
   assert.equal(moved.a1, undefined);
   assert.deepEqual(at(moved, 0.5), [30, 20]);
+});
+
+test('拖曳整條線:兩端一起移動', () => {
+  const [l] = shift([line], 'r', [5, -2]);
+  assert.deepEqual([l.p1, l.p2, l.a1], [[5, -2], [35, 38], undefined]);
 });
 
 test('端點本來在模型上時不掛到參考線;刪視圖與轉向時參考線跟著換視圖', () => {

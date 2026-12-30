@@ -8,7 +8,7 @@ import { app } from './state.js';
 import { findCurve, findSnap, SNAP_NAMES, isOnGeometry } from '../snap.js';
 import { num } from '../units.js';
 import { dataOf, modelData, renderSheet, findNote, ownNote } from './sheet-view.js';
-import { attachDim } from '../reflines.js';
+import { attachDim, shift } from '../reflines.js';
 import { $, status, $$ } from './dom.js';
 import { toPaper, valueOf, dimPrims } from '../drawing.js';
 import { lineOrPoint, toLine, betweenLines, placeDim } from '../place.js';
@@ -464,7 +464,7 @@ function startAction(e) {
   }
   const hit = pickAt(e.clientX, e.clientY, e.pointerType === 'mouse' ? 0 : 14);
   if (!hit) return null;
-  if (hit.ref) return { end: () => { app.selected = hit.ref; render(); } };
+  if (hit.ref) return dragLine(e, hit.ref);
   if (hit.move) return dragMove(e, hit.move);
   return hit.note ? dragNote(e, hit.note) : dragDim(e, hit.dim);
 }
@@ -485,6 +485,41 @@ function pickAt(x, y, slack) {
     if (views && data?.move) view ||= { move: data.move };
   }
   return view;
+}
+/** 拖曳參考線整條移動 (端點會吸附到模型的點);沒移動就是選取 */
+function dragLine(e, id) {
+  const lines = app.lines;
+  const line = lines.find((l) => l.id === id);
+  const v = app.drawn.views[line.view];
+  const start = paperPoint(e);
+  let to = null;
+  return {
+    move(ev) {
+      const p = paperPoint(ev);
+      let d = [p[0] - start[0], p[1] - start[1]];
+      if (!to && Math.hypot(...d) < 0.8) return;
+      d = d.map((n) => Math.round((n / v.scale) * 100) / 100);
+      const tol = (gestures.unit() * (ev.pointerType === 'mouse' ? 8 : 18)) / v.scale;
+      for (const end of [line.p1, line.p2]) {
+        const q = [end[0] + d[0], end[1] + d[1]];
+        const hit = findSnap(modelData(line.view), q, tol);
+        if (!hit || hit.type === 'on') continue;
+        d = [hit.p[0] - end[0], hit.p[1] - end[1]];
+        break;
+      }
+      to = shift(lines, id, d);
+      const keep = app.state.lines;
+      app.state.lines = to.map((l) => ({ ...l }));
+      renderSheet();
+      app.state.lines = keep;
+    },
+    end() {
+      app.selected = id;
+      if (to) commit((s) => { s.lines = to; });
+      else render();
+    },
+    cancel: () => renderSheet(),
+  };
 }
 /** 拖曳球標、視圖名稱或視圖 */
 function dragMove(e, key) {
