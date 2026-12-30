@@ -15,7 +15,7 @@ const glyph = (c) => {
 };
 
 const STYLE = {
-  OUTLINE: [0.35], FRAME: [0.35], HIDDEN: [0.2, [2, 1]], CENTER: [0.15, [6, 1, 1, 1]], HATCH: [0.12], DIM: [0.18], TEXT: [0.25],
+  OUTLINE: [0.35], FRAME: [0.35], HIDDEN: [0.2, [2, 1]], CENTER: [0.15, [6, 1, 1, 1]], HATCH: [0.12], REF: [0.18, [8, 1, 1, 1, 1, 1]], DIM: [0.18], TEXT: [0.25],
 };
 
 const n = (v) => Number(v.toFixed(3));

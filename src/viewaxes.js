@@ -64,6 +64,10 @@ export function dimToMain(map, d) {
 /** 視圖刪除或模型轉向時,上面的手動尺寸改標到對應的主視圖 */
 export function releaseDims(state, ids) {
   const gone = new Set(ids);
+  state.lines = (state.lines || []).map((l) => {
+    const map = gone.has(l.view) && viewMap(l.view, state.extraViews);
+    return map ? { ...l, view: map.view, p1: toMain(map, l.p1), p2: toMain(map, l.p2) } : l;
+  });
   state.manual = state.manual.map((m) => {
     if (!gone.has(m.view)) return m;
     const map = viewMap(m.view, state.extraViews);

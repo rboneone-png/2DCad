@@ -600,7 +600,7 @@ export function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [] }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [], lines = [] }) {
   const rows = bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
@@ -736,6 +736,11 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   }
   if (section && !L.views.top.off && !L.views[{ y: 'front', x: 'right', z: 'top' }[section.axis]].off) prims.push(...cutLine(section, L.views.top, toPaper, L.views.front, depth));
 
+  // 參考線
+  for (const l of lines) {
+    const v = L.views[l.view];
+    if (v && !v.off) prims.push({ type: 'line', a: toPaper(v, l.p1), b: toPaper(v, l.p2), layer: 'REF', ref: l.id, view: undefined });
+  }
   // 自訂剖面的剖切線
   for (const x of extras.filter((v) => v.kind === 'section')) {
     const P = L.views[x.parent];

@@ -2,6 +2,7 @@
 import { app } from './state.js';
 import { AXES, valueOf, VIEW_AXES, fmt, label } from '../drawing.js';
 import { viewMap, toMain } from '../viewaxes.js';
+import { setLength, resize } from '../reflines.js';
 import { commit } from './session.js';
 import { el, $ } from './dom.js';
 import { THREAD_PITCH, TAP_DRILL, GDT_SYMBOLS } from '../annot.js';
@@ -91,6 +92,8 @@ export function renderDimPanel() {
   panel.replaceChildren();
   const note = findNote(app.selected);
   if (note) { renderNotePanel(panel, note); return; }
+  const line = app.lines?.find((l) => l.id === app.selected);
+  if (line) { renderLinePanel(panel, line); return; }
   const d = app.dims.find((x) => x.id === app.selected);
   if (!d || app.state.overrides[d.id]?.deleted) return;
   const o = app.state.overrides[d.id] || {};
@@ -106,8 +109,17 @@ export function renderDimPanel() {
     if (clash) panel.append(el('p', { className: 'warn', id: 'dupWhy', textContent: `重複定義:這個長度已由 ${clash.join('、')} 決定。可改為參考尺寸,或刪除其中一個。` }));
     panel.append(toggle);
   }
-  const edit = app.snap.features.parts.length > 1 ? null : editor(d);
-  if (edit) {
+  const onLine = d.l1 || d.l2;
+  const edit = onLine || app.snap.features.parts.length > 1 ? null : editor(d);
+  if (onLine) {
+    const same = d.l1 && d.l2 && d.l1.id === d.l2.id;
+    const apply = (v) => {
+      if (!(v > 0)) return false;
+      commit((s) => { s.lines = setLength(app.lines, d, v); });
+      return true;
+    };
+    panel.append(el('label', {}, `${same ? '改參考線長度' : '移動參考線'} (${app.state.dimStyle.unit})`, lengthInput(valueOf(d), apply, { id: 'dimValue' })));
+  } else if (edit) {
     const apply = (v) => {
       return v > 0 || d.link?.type === 'holepos' || (v === 0 && ['fillet', 'chamfer'].includes(d.link?.type)) ? addStep(edit(v)) : false;
     };
@@ -175,6 +187,26 @@ export function renderDimPanel() {
 let moreOpen = null; // 使用者手動開合後就照他的選擇
 // 按鈕不搶走輸入框焦點,避免 change 事件重畫面板而讓點擊落空
 const keepFocus = (e) => e.preventDefault();
+function renderLinePanel(panel, line) {
+  panel.append(panelHead('參考線'));
+  const length = Math.hypot(line.p2[0] - line.p1[0], line.p2[1] - line.p1[1]);
+  const apply = (v) => {
+    if (!(v > 0)) return false;
+    commit((s) => { s.lines = resize(app.lines, line.id, v); });
+    return true;
+  };
+  panel.append(el('label', {}, `長度 (${app.state.dimStyle.unit})`, lengthInput(length, apply, { id: 'lineLength' })));
+  const remove = () => {
+    app.selected = null;
+    commit((s) => {
+      s.lines = s.lines.filter((l) => l.id !== line.id);
+      // 掛在這條線上的尺寸一起刪
+      s.manual = s.manual.filter((m) => m.l1?.id !== line.id && m.l2?.id !== line.id);
+    });
+  };
+  panel.append(el('button', { textContent: '刪除參考線', id: 'delete', onpointerdown: keepFocus, onclick: remove }));
+}
+
 function panelHead(title) {
   const close = el('button', { textContent: '完成', id: 'closePanel', onpointerdown: keepFocus });
   close.onclick = () => {

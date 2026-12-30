@@ -29,7 +29,7 @@ export function primNode(p, H) {
 }
 
 const STYLE = 'line,circle,path,polyline{fill:none;stroke:#000;stroke-width:.25}.OUTLINE,.FRAME{stroke-width:.35}.HIDDEN{stroke-width:.2;stroke-dasharray:2 1}'
-  + '.CENTER{stroke-width:.15;stroke-dasharray:6 1 1 1}.HATCH{stroke-width:.12}polygon{fill:#000}text{fill:#000;font-family:sans-serif}';
+  + '.CENTER{stroke-width:.15;stroke-dasharray:6 1 1 1}.HATCH{stroke-width:.12}.REF{stroke-width:.18;stroke-dasharray:8 1 1 1 1 1}polygon{fill:#000}text{fill:#000;font-family:sans-serif}';
 
 /** 獨立的 SVG 檔 (可用瀏覽器開啟列印) */
 export function svgFile({ W, H, prims }) {

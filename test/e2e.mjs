@@ -8,6 +8,8 @@ const url = process.argv[2] || 'http://localhost:4173/';
 const out = process.env.SHOTS || 'test-results';
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, acceptDownloads: true });
+// 原生存檔視窗無法自動操作,一般流程走下載
+await page.addInitScript(() => { delete window.showSaveFilePicker; });
 const errors = [];
 page.on('dialog', (d) => d.accept());
 page.on('pageerror', (e) => errors.push(e.message));
@@ -298,6 +300,19 @@ await page.context().setOffline(false);
 
 console.log('step: phone');
 // 手機版面:圖面要佔畫面一半以上
+// 支援選資料夾的瀏覽器:內容寫進使用者選的檔案;取消就不存
+await page.evaluate(() => {
+  window.saved = [];
+  window.showSaveFilePicker = async ({ suggestedName }) => ({ createWritable: async () => ({ write: async (b) => window.saved.push([suggestedName, b.size]), close: async () => {} }) });
+});
+await reveal('#dxf');
+await page.click('#dxf');
+await page.waitForFunction(() => window.saved.length === 1);
+assert.ok((await page.evaluate(() => window.saved[0]))[1] > 1000);
+await page.evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException('', 'AbortError'); }; });
+await reveal('#dxf');
+await page.click('#dxf');
+await page.waitForFunction(() => document.querySelector('#status').textContent === '已取消儲存');
 const phone = await browser.newPage({ ...devices['Pixel 7'] });
 await phone.goto(url);
 await phone.tap('#sample');

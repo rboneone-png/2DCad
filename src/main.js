@@ -3,7 +3,8 @@ import { rotateAnnotations } from './anchor.js';
 import { $, status, $$ } from './app/dom.js';
 import { load, projectData, AUTO_KEY, history, commit } from './app/session.js';
 import { app } from './app/state.js';
-import { download } from './app/export.js';
+import './app/export.js';
+import { saveFile } from './app/save.js';
 import { gestures, setMode, mode } from './app/interact.js';
 import { remove } from './app/dim-panel.js';
 import { initMenus } from './app/menu.js';
@@ -24,9 +25,15 @@ pick($('#project'), (text) => {
   }
 });
 $('#sample').onclick = () => load(null, '範例零件');
-$('#save').onclick = () => {
-  download(JSON.stringify(projectData()), `${app.fileName}.2dcad.json`, 'application/json');
-  app.dirty = false;
+$('#save').onclick = async () => {
+  const name = `${app.fileName}.2dcad.json`;
+  try {
+    if (!(await saveFile(name, () => JSON.stringify(projectData())))) return;
+    app.dirty = false;
+    status(`已儲存 ${name}`);
+  } catch (e) {
+    status(`儲存失敗:${e.message}`, true);
+  }
 };
 const stored = (() => {
   try { return JSON.parse(localStorage.getItem(AUTO_KEY)); } catch { return null; }
