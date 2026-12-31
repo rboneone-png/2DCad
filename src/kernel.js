@@ -330,6 +330,17 @@ function check(result, before, what) {
 
 const coaxial = (a, b) => a.axis === b.axis && [0, 1, 2].every((i) => AXES[i] === a.axis || Math.abs(a.start[i] - b.start[i]) < 1e-3);
 
+/** 實體內部的密閉空洞 (各是一個實體) */
+function voids(shape) {
+  const { min, max } = bbox(shape);
+  const rest = makeBox(min.map((v) => v - 5), max.map((v) => v + 5)).cut(shape);
+  return rest.solids.filter((s) => {
+    const [a, b] = s.boundingBox.bounds;
+    return a.every((v, i) => v > min[i] - 4) && b.every((v, i) => v < max[i] + 4);
+  });
+}
+const spot = (s) => s.boundingBox.bounds.flat().map((v) => v.toFixed(2)).join();
+
 /**
  * 盲孔底部的鑽頭尖角:接在孔的某一端、和孔同軸同徑、收到一點的圓錐面。
  * 回傳 { end: 'start'|'end', ratio: 尖角深度 / 半徑 };沒有則 null
@@ -389,7 +400,15 @@ export function editHole(shape, op) {
     if (tip) filled = filled.fuse(tipSolid(h[tip.end], outward(h, tip.end), h.radius + 0.001, (h.radius + 0.001) * tip.ratio));
   }
   filled = filled.simplify();
-  if (shellCount(filled) > shellCount(shape)) throw new Error('孔底形狀無法處理 (只支援平底與鑽頭尖角)');
+  // 孔底下面還有東西 (較小的盲孔、球形底…):補孔後成了密閉空洞,先一起補滿,最後原樣挖回
+  let below = [];
+  if (shellCount(filled) > shellCount(shape)) {
+    const before = new Set(voids(shape).map(spot));
+    below = voids(filled).filter((v) => !before.has(spot(v)));
+    for (const v of below) filled = filled.fuse(v.clone());
+    filled = filled.simplify();
+    if (shellCount(filled) > shellCount(shape)) throw new Error('孔底形狀較複雜,無法修改');
+  }
 
   let result = filled;
   let expected = 0;
@@ -413,9 +432,23 @@ export function editHole(shape, op) {
     }
     expected = Math.max(expected, Math.PI * radius * radius * (depth + (tip ? (radius * tip.ratio) / 3 : 0)));
   }
+  for (const v of below) {
+    result = result.cut(op.move ? v.clone().translate(op.move) : v.clone());
+    // 孔改淺時,下面的孔要跟著加長,否則中間會隔著一層料
+    const ai = AXES.indexOf(target.axis);
+    const [min, max] = v.boundingBox.bounds;
+    if (op.newDepth && op.newDepth < target.depth && ai >= 0) {
+      const radius = Math.max(...[0, 1, 2].filter((i) => i !== ai).map((i) => (max[i] - min[i]) / 2));
+      const from = add(target.openStart ? add(target.start, target.dir, op.newDepth) : add(target.end, target.dir, -op.newDepth), op.move || [0, 0, 0]);
+      const dir = target.openStart ? target.dir : target.dir.map((x) => -x);
+      result = result.cut(makeCylinder(radius, target.depth - op.newDepth + 0.001, from, dir));
+    }
+  }
   result = check(result.simplify(), shape, '修改孔');
+  if (shellCount(result) > shellCount(shape)) throw new Error('修改後孔底下方會變成密閉空洞,無法修改');
   const removed = measureVolume(filled) - measureVolume(result);
-  const warning = removed < expected * 0.995 ? '新的孔超出零件邊界,或與其他特徵重疊,請確認' : null;
+  const warning = removed < expected * 0.995 ? '新的孔超出零件邊界,或與其他特徵重疊,請確認'
+    : below.length ? '孔底下方原有的形狀 (較小的孔、球面等) 保持原尺寸,請檢查' : null;
   return { shape: result, warning };
 }
 
