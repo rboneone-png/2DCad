@@ -17,7 +17,7 @@ export async function commit(change) {
   change(next);
   if (JSON.stringify(next) === JSON.stringify(app.state)) return true;
   const before = app.snap;
-  if (!(await apply(next))) return false;
+  if (!(await apply(next)) && !(await force(next))) return false;
   // 改了模型:公差等設定跟著原本的特徵
   if (next.steps.length > app.state.steps.length && app.snap.features.parts.length <= 1) carryAnnotations(app.state, next, before, app.snap);
   app.undo.push(app.state);
@@ -27,6 +27,15 @@ export async function commit(change) {
   render();
   autosave();
   return true;
+}
+/** 改尺寸失敗時,問使用者要不要強制修改 (在影響最小的位置硬插入或拿掉一段) */
+async function force(next) {
+  const added = next.steps.length > app.state.steps.length ? next.steps.at(-1) : [];
+  const ops = added.filter((op) => op.type === 'stretch' && !op.force);
+  if (!ops.length || /必須大於|組合件/.test(app.failed)) return false;
+  if (!confirm(`${app.failed}\n\n要強制修改嗎?會在影響最小的位置硬插入或拿掉一段:切到的斜面、圓角或孔形狀會改變,縮短時那一段裡的孔和凸台會整個消失 (可用「復原」取消)。`)) return false;
+  for (const op of ops) op.force = true;
+  return apply(next);
 }
 /** 新增視圖;放不下也留在目前這頁,要不要移到別頁由使用者決定 */
 export async function commitView(view) {
@@ -47,6 +56,7 @@ async function apply(next) {
     status('完成');
     return true;
   } catch (e) {
+    app.failed = e.message;
     status(e.message, true);
     return false;
   } finally {

@@ -400,17 +400,8 @@ const slab = (box, ai, a, b) => {
   return makeBox(lo, hi);
 };
 
-/** op = { type:'stretch', axis:'x'|'y'|'z', from, to, delta }: 把 from~to 的距離改變 delta, 座標大的一側移動 */
-export function stretch(shape, op) {
-  const ai = AXES.indexOf(op.axis);
-  const box = bbox(shape);
-  const d = op.delta;
-  if (op.to - op.from + d <= EPS) throw new Error('尺寸必須大於 0');
-  const [a, b] = freeGap(shape, ai, op.from, op.to);
-  const width = b - a;
-  if (width < 0.02) throw new Error('這個方向沒有固定截面的區段 (有斜面、圓角或橫向孔),無法修改');
-  if (d < 0 && -d > width - 0.01) throw new Error(`最多只能縮短 ${r4(width - 0.01)} mm,否則會切到特徵`);
-  const p = (a + b) / 2 - (d < 0 ? -d / 2 : 0);
+/** 在 p 切開,座標大的一側移動 d:拉長時用切面填滿空隙,縮短時拿掉 p 起的一段 */
+function slide(shape, ai, box, p, d) {
   const move = [0, 0, 0];
   move[ai] = d;
   const lower = shape.intersect(slab(box, ai, box.min[ai] - 1, p), { simplify: false });
@@ -423,7 +414,62 @@ export function stretch(shape, op) {
     });
     for (const face of section) result = result.fuse(basicFaceExtrusion(face, new Vector(move)), { simplify: false });
   }
-  return { shape: check(result.simplify(), shape, '修改尺寸'), cut: d < 0 ? p - d : p, warning: null };
+  return result;
+}
+
+/** 強制修改:沒有固定截面時,找受影響的面最少的位置硬插入或拿掉一段 */
+function forceStretch(shape, op, ai, box) {
+  const d = op.delta;
+  const cut = Math.max(0, -d);
+  const faces = shape.faces.map((f) => f.boundingBox.bounds.map((v) => v[ai]));
+  const score = (p) => faces.reduce((n, [a, b]) => {
+    if (a >= p && b <= p + cut && cut) return n + 10; // 整個特徵會被切掉
+    return n + (a < p + cut && b > p ? 1 : 0);
+  }, 0);
+  const span = op.to - op.from - cut;
+  const middle = op.from + span / 2;
+  // 避開剛好落在既有面上的位置
+  const places = Array.from({ length: 19 }, (_, k) => op.from + (span * (k + 1)) / 20 + Math.min(0.0137, span / 1000))
+    .map((p) => ({ p, n: score(p) }))
+    .sort((a, b) => a.n - b.n || Math.abs(a.p - middle) - Math.abs(b.p - middle));
+  for (const { p } of places.slice(0, 8)) {
+    try {
+      const joined = slide(shape, ai, box, p, d);
+      let result;
+      try { result = check(joined.simplify(), shape, '修改尺寸'); } catch { result = check(joined, shape, '修改尺寸'); }
+      // 結果的外形必須剛好改變指定的量
+      const after = bbox(result);
+      const was = box.max[ai] - box.min[ai];
+      if (op.to >= box.max[ai] - 1e-3 && op.from <= box.min[ai] + 1e-3 && Math.abs(after.max[ai] - after.min[ai] - was - d) > 0.05) continue;
+      return { shape: result, cut: p, warning: '已強制修改:切到斜面、圓角或孔的地方形狀會略有不同,請檢查' };
+    } catch { /* 換下一個位置 */ }
+  }
+  throw new Error('強制修改也無法建立實體,已保留原模型');
+}
+
+/**
+ * op = { type:'stretch', axis:'x'|'y'|'z', from, to, delta, force? }: 把 from~to 的距離改變 delta, 座標大的一側移動
+ * force: 使用者同意改變形狀時,沒有固定截面的區段也照改
+ */
+export function stretch(shape, op) {
+  const ai = AXES.indexOf(op.axis);
+  const box = bbox(shape);
+  const d = op.delta;
+  if (op.to - op.from + d <= EPS) throw new Error('尺寸必須大於 0');
+  const [a, b] = freeGap(shape, ai, op.from, op.to);
+  const width = b - a;
+  if (width < 0.02 || (d < 0 && -d > width - 0.01)) {
+    if (op.force) return forceStretch(shape, op, ai, box);
+    if (width < 0.02) throw new Error('這個方向沒有固定截面的區段 (有斜面、圓角或橫向孔),無法修改');
+    throw new Error(`最多只能縮短 ${r4(width - 0.01)} mm,否則會切到特徵`);
+  }
+  const p = (a + b) / 2 - (d < 0 ? -d / 2 : 0);
+  try {
+    return { shape: check(slide(shape, ai, box, p, d).simplify(), shape, '修改尺寸'), cut: d < 0 ? p - d : p, warning: null };
+  } catch (e) {
+    if (op.force) return forceStretch(shape, op, ai, box);
+    throw e;
+  }
 }
 
 /** op = { type:'rotate', axis } 繞軸轉 90 度 (調整哪一面朝上) */
