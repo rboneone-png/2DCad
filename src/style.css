@@ -169,3 +169,6 @@ svg circle.handle { fill: #fff; stroke: #e07a00; stroke-width: .4; cursor: move;
   #printPages svg { display: block; width: 100%; height: auto; max-height: 100vh; break-after: page; }
   #printPages svg:last-child { break-after: auto; }
 }
+
+.dash { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; font-size: 12px; }
+.dash input { width: auto; margin: 0; }

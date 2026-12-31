@@ -633,7 +633,7 @@ export function dimPrims(d, v, o, place = null) {
   return out;
 }
 
-export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [], lines = [], page = null, cuts = null, noBom = false }) {
+export function sheet({ views, dims, overrides, paper, title, notes = [], features = null, section = null, bom = {}, bbox = null, angle = 'third', holeTable: useTable = false, names = [], autoDetail = false, style = null, offsets = {}, viewScale = {}, hidden = [], unplaced = [], extras = [], lines = [], page = null, cuts = null, noBom = false, dashes = {} }) {
   const rows = noBom ? [] : bomRows(features?.parts, bom, names, (v) => num(v, style));
   const holes = useTable && features && bbox ? holeRows(features.holes, bbox, (v) => num(v, style)) : [];
   const bomHeight = rows.length ? (rows.length + 1) * BOM_ROW + 2 : 0;
@@ -804,7 +804,7 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   for (const [name, v] of Object.entries(L.views)) {
     if (v.off) continue;
     const start = prims.length;
-    for (const [list, layer] of [[noHidden ? [] : views[name].hidden, 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
+    for (const [list, layer] of [[(dashes[name] ?? !noHidden) ? views[name].hidden : [], 'HIDDEN'], [views[name].visible, 'OUTLINE']]) {
       for (const g of list) {
         if (g.t === 'circle') prims.push({ type: 'circle', c: toPaper(v, g.c), r: g.r * v.scale, layer });
         else if (g.t === 'arc') prims.push({ type: 'arc', c: toPaper(v, g.c), r: g.r * v.scale, a0: g.a0, a1: g.a1, layer });

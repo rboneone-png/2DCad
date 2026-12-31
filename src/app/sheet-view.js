@@ -132,7 +132,7 @@ export function renderSheet() {
   app.dims = currentDims();
   const extras = app.state.extraViews || [];
   app.dups = redundant(app.dims, app.state.overrides, extras);
-  const args = { views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, lines: app.lines, extras: (app.snap.extras || []).map((x) => ({ ...x, letter: sectionLetter(extras, x.id), title: viewTitle(x, extras) })) };
+  const args = { views: app.snap.views, dims: app.dims, overrides: app.state.overrides, notes: currentNotes(), features: app.snap.features, section: app.snap.section, bom: app.state.bom, names: app.snap.names, bbox: app.snap.bbox, angle: app.state.angle, holeTable: app.state.holeTable, paper: app.state.paper, title: app.state.title, autoDetail: app.state.autoDetail, style: app.state.dimStyle, offsets: app.state.offsets, viewScale: app.state.viewScale, hidden: app.state.hiddenViews, unplaced: app.unplaced, lines: app.lines, dashes: app.state.dashes, extras: (app.snap.extras || []).map((x) => ({ ...x, letter: sectionLetter(extras, x.id), title: viewTitle(x, extras) })) };
   const total = pageCount(app.state);
   app.page = Math.min(app.page || 1, total);
   app.pageArgs = args;

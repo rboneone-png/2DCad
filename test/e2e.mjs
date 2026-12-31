@@ -185,6 +185,17 @@ const dxf = await save('#dxf');
 assert.match(dxf, /AC1009/);
 assert.match(await save('#stp'), /ISO-10303-21/);
 assert.match(await save('#save3d'), /ISO-10303-21/);
+// 虛線可全部隱藏、個別顯示
+const dashed = () => page.locator('#sheet svg .HIDDEN').count();
+const before = await dashed();
+assert.ok(before > 0, '原本有虛線');
+await press('#dashNone'); await done(); await page.waitForTimeout(200);
+assert.equal(await dashed(), 0, '全部隱藏');
+await reveal('#dash-right');
+await page.check('#dash-right'); await page.waitForTimeout(200);
+assert.ok((await dashed()) > 0, '單一視圖顯示');
+await press('#dashAll'); await page.waitForTimeout(200);
+assert.equal(await dashed(), before, '全部顯示');
 await page.screenshot({ path: `${out}/edited.png` });
 await page.emulateMedia({ media: 'print' });
 await page.pdf({ path: `${out}/drawing.pdf`, preferCSSPageSize: true, printBackground: true });

@@ -142,7 +142,8 @@ function viewList() {
         s.hiddenViews = off ? hidden.filter((v) => v !== name) : [...hidden, name];
       });
     };
-    box.append(el('label', {}, off ? `${title} (已刪除)` : title, ...(off ? [] : [pageSelect(name)]), button));
+    // 立體圖本來就不畫虛線
+    box.append(el('label', {}, off ? `${title} (已刪除)` : title, ...(off ? [] : [...(name === 'iso' ? [] : [dashBox(name)]), pageSelect(name)]), button));
   }
   // 使用者新增的視圖
   const extras = app.state.extraViews || [];
@@ -158,9 +159,13 @@ function viewList() {
       s.extraViews = s.extraViews.filter((x) => !gone.has(x.id));
       for (const id of gone) delete s.offsets[`view:${id}`];
     });
-    box.append(el('label', {}, `${viewTitle(v, extras)} #${i + 1}`, pageSelect(v.id), remove));
+    box.append(el('label', {}, `${viewTitle(v, extras)} #${i + 1}`, ...(hasDashes(v.id) ? [dashBox(v.id)] : []), pageSelect(v.id), remove));
     if (app.drawn.crowded?.includes(v.id)) box.append(el('p', { className: 'warn', textContent: '這一頁放不下這個視圖,可改到其他頁。' }));
   }
+  const all = (id, textContent, show) => el('button', { id, textContent, onclick: () => commit((s) => {
+    s.dashes = Object.fromEntries(['front', 'top', 'right', ...extras.map((v) => v.id)].map((v) => [v, show]));
+  }) });
+  box.append(el('div', { className: 'row' }, el('span', { textContent: '虛線:' }), all('dashAll', '全部顯示', true), all('dashNone', '全部隱藏', false)));
   const kind = el('select', { id: 'addKind' }, ...Object.entries(EXTRA_KINDS).map(([value, textContent]) => el('option', { value, textContent })));
   const angle = (id, value) => el('input', { id, type: 'number', step: 15, value });
   const az = angle('addAz', 45);
@@ -181,6 +186,17 @@ function viewList() {
   box.append(section, el('label', {}, '新增視圖自動標尺寸', auto));
   box.append(projected, el('label', {}, '新增視圖', kind), angles, add);
   return box;
+}
+/** 這個視圖有虛線可以顯示 (立體及斜看的視圖沒有) */
+function hasDashes(id) {
+  return Boolean(app.snap.extras?.find((x) => x.id === id)?.geo.hidden.length);
+}
+/** 單一視圖的虛線開關;沒設定過的依「組合圖不畫虛線」 */
+function dashBox(id) {
+  const fallback = !(app.state.dimStyle.hideAsm && app.snap.features.parts.length > 1);
+  const n = el('input', { type: 'checkbox', id: `dash-${id}`, checked: app.state.dashes?.[id] ?? fallback });
+  n.addEventListener('change', () => commit((s) => { s.dashes = { ...s.dashes, [id]: n.checked }; }));
+  return el('span', { className: 'dash', title: '顯示虛線 (隱藏線)' }, n, '虛線');
 }
 /** 視圖放在哪一頁 */
 function pageSelect(id) {
@@ -228,7 +244,7 @@ function styleBox() {
   choose('h', '字高', [2.5, 3.2, 3.5, 4, 5].map((v) => [v, `${v} mm`]));
   choose('decimals', '小數位', [0, 1, 2, 3, 4].map((v) => [v, `${v} 位`]));
   toggle('style-asm', '組合圖只標外形與件號', style.asm, (v) => set('asm', v));
-  toggle('style-hideAsm', '組合圖不畫虛線', style.hideAsm, (v) => set('hideAsm', v));
+  toggle('style-hideAsm', '組合圖不畫虛線', style.hideAsm, (v) => commit((s) => { s.dimStyle = { ...s.dimStyle, hideAsm: v }; s.dashes = {}; }));
   toggle('style-tol', '附 ISO 2768 公差表', style.tolTable, (v) => set('tolTable', v));
   toggle('style-pcd', '均佈孔標 PCD', style.pcd, (v) => set('pcd', v));
   toggle('style-sym', '對稱件由中心標註', style.sym, (v) => set('sym', v));
