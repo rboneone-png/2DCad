@@ -99,7 +99,8 @@ export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 
   const isoScale = custom.iso || (custom.crowded ? 0.6 : 1) * Math.max(Math.min(scale, (box[2] - box[0]) / e.iso.w, (box[3] - box[1]) / e.iso.h), scale / 20);
   // 上方空間不足時往下移,不超出圖框
   const isoY = Math.min((box[1] + box[3] - e.iso.h * isoScale) / 2, H - 12 - e.iso.h * isoScale);
-  const iso = at('iso', (box[0] + box[2] - e.iso.w * isoScale) / 2, isoY, isoScale);
+  const isoX = Math.min((box[0] + box[2] - e.iso.w * isoScale) / 2, W - 12 - e.iso.w * isoScale);
+  const iso = at('iso', isoX, isoY, isoScale);
   return { W, H, scale, views: { ...placed, iso } };
 }
 
@@ -163,9 +164,9 @@ function occupied(L, depth, { notes, bomHeight, tableHeight, revisions, logo, ex
  * 投影視圖/剖面的位置:預設貼著主視圖,壓到別的視圖時沿投影方向往外移;
  * 斜向的 (本來就自由擺放) 改找空位。clear = 有沒有找到不重疊的位置。
  */
-function clearPlace(L, x, P, e, depth, blocked) {
+function clearPlace(L, x, P, e, depth, blocked, s) {
   const pad = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 3 : 2);
-  const [w, h] = [e.w * P.scale, e.h * P.scale];
+  const [w, h] = [e.w * s, e.h * s];
   const rect = (at) => [at.x - pad('left'), at.y - Math.max(9, pad('bottom') + 7), at.x + w + pad('right'), at.y + h + Math.max(9, pad('top') + 7)];
   // 視圖連同它的尺寸要在圖框內
   const dim = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 2 : 0);
@@ -175,21 +176,27 @@ function clearPlace(L, x, P, e, depth, blocked) {
     return inside(at) && !blocked.some((b) => r[0] < b[2] && b[0] < r[2] && r[1] < b[3] && b[1] < r[3]);
   };
   const off = spaced(x, depth);
-  const base = placeProjected(P, e, x.sx, x.sy, off);
+  const base = placeProjected(P, e, x.sx, x.sy, off, s);
   // inFrame = 貼著主視圖的預設位置是否在圖框內
   const inFrame = inside(base);
-  const done = (at, clear) => ({ at, clear, inFrame, rect: rect(at) });
+  const done = (at, clear) => ({ at, clear, inFrame, s, rect: rect(at) });
+  // 找不到不重疊的位置時,至少拉回圖框內
+  const within = (v, low, high) => Math.max(low, Math.min(v, high));
+  const kept = () => (inFrame ? base : {
+    x: within(base.x, 10 + dim('left'), L.W - 10 - w - dim('right')),
+    y: within(base.y, 10 + dim('bottom'), L.H - 10 - h - dim('top')),
+  });
   if (free(base)) return done(base, true);
   if (x.sx && x.sy) {
     const r = rect(base);
     const spot = freeSpot(r[2] - r[0], r[3] - r[1], L.W, L.H, blocked);
-    return spot ? done({ x: spot[0] + base.x - r[0], y: spot[1] + base.y - r[1] }, true) : done(base, false);
+    return spot ? done({ x: spot[0] + base.x - r[0], y: spot[1] + base.y - r[1] }, true) : done(kept(), false);
   }
   for (let more = 3; more <= 300; more += 3) {
-    const at = placeProjected(P, e, x.sx, x.sy, off + more);
+    const at = placeProjected(P, e, x.sx, x.sy, off + more, s);
     if (free(at)) return done(at, true);
   }
-  return done(base, false);
+  return done(kept(), false);
 }
 
 /** 剖切線:j = 固定的視圖座標 (0 = 直線), look = 觀察方向 */
@@ -668,6 +675,13 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     }
   }
   const arrange = (main, sized = sizes, reserved = room) => layout(views, paper, bomHeight + tableHeight + (bomHeight || tableHeight ? 4 : 0), angle, revisions.length ? (revisions.length + 1) * 5.5 : 0, depth, { ...viewScale, main, crowded: free.length > 0, aligned: sized, own: Object.fromEntries(Object.entries(aligned).map(([k, x]) => [k, depth[x.id]])), ...reserved });
+  // 單獨放都超過整張圖紙 (扣掉標題欄) 的新增視圖 (細長零件常見),只把它自己縮小
+  const scaleFor = (L, x, e, wanted) => {
+    const pad = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 5 : 0);
+    const fits = (s) => e.w * s + pad('left') + pad('right') <= L.W - 24 && e.h * s + 9 + pad('bottom') + pad('top') <= L.H - 64;
+    return fits(wanted) ? wanted : SCALES.find((s) => s < wanted && fits(s)) ?? SCALES.at(-1);
+  };
+  const centered = (L, { w, h }) => [(L.W - w) / 2, (L.H - h) / 2]; // 沒有空位時放中間,由使用者拖曳
   // 新增的視圖放在空白處;放不下時 (比例為自動) 逐級縮小,直到全部不重疊
   // 多頁時,放在別頁的視圖不佔空間
   const drawnViews = (L) => (page?.total > 1 ? { ...L, views: Object.fromEntries(Object.entries(L.views).filter(([k]) => !hidden.includes(k))) } : L);
@@ -676,28 +690,32 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
     return free.map((x) => {
       const e = extent(x.geo);
       const pad = (side) => (depth[x.id]?.[side] ? depth[x.id][side] + 5 : 0);
-      const [w, h] = [e.w * L.scale + pad('left') + pad('right'), e.h * L.scale + 9 + pad('bottom') + pad('top')];
+      const s = scaleFor(L, x, e, L.scale);
+      const [w, h] = [e.w * s + pad('left') + pad('right'), e.h * s + 9 + pad('bottom') + pad('top')];
       const spot = freeSpot(w, h, L.W, L.H, blocked);
       if (spot) blocked.push([spot[0], spot[1], spot[0] + w, spot[1] + h]);
-      return { e, at: spot && [spot[0] + pad('left'), spot[1] + pad('bottom')], w, h };
+      return { e, s, at: spot && [spot[0] + pad('left'), spot[1] + pad('bottom')], w, h };
     });
   };
   // 投影視圖與剖面:依序擺放,彼此和其他視圖都不重疊
   const tiedPlaces = (L, spots) => {
     const views = Object.fromEntries(Object.entries(L.views).filter(([k]) => !['left', 'bottom'].includes(k) || aligned[k]));
     const blocked = occupied(drawnViews({ ...L, views }), depth, { notes, bomHeight, tableHeight, revisions, logo: title.company || title.logo });
-    for (const s of spots) if (s.at) blocked.push([s.at[0], s.at[1], s.at[0] + s.e.w * L.scale, s.at[1] + s.e.h * L.scale]);
+    for (const s of spots) if (s.at) blocked.push([s.at[0], s.at[1], s.at[0] + s.e.w * s.s, s.at[1] + s.e.h * s.s]);
     const out = new Map();
     const placed = { ...L.views };
     for (const [kind, x] of Object.entries(aligned)) placed[x.id] = L.views[kind];
-    for (const [i, x] of free.entries()) if (spots[i].at) placed[x.id] = { x: spots[i].at[0], y: spots[i].at[1], scale: L.scale, ...spots[i].e };
+    for (const [i, x] of free.entries()) {
+      const [px, py] = spots[i].at ?? centered(L, spots[i]);
+      placed[x.id] = { x: px, y: py, scale: spots[i].s, ...spots[i].e };
+    }
     for (const x of extras.filter(tied)) {
       const P = placed[x.parent];
       if (!P) continue;
       const e = extent(x.geo);
-      const spot = clearPlace(L, x, P, e, depth, blocked);
+      const spot = clearPlace(L, x, P, e, depth, blocked, scaleFor(L, x, e, P.scale));
       blocked.push(spot.rect);
-      placed[x.id] = { ...spot.at, scale: P.scale, ...e };
+      placed[x.id] = { ...spot.at, scale: spot.s, ...e };
       out.set(x.id, spot);
     }
     return out;
@@ -708,7 +726,8 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   let L = arrange(viewScale.main);
   // 對齊的視圖放不進圖框時 (比例固定) 改為自由擺放
   const demote = (kind) => { free.push({ ...aligned[kind], loose: true }); delete aligned[kind]; delete sizes[kind]; };
-  const outside = (v) => v.x < 10 || v.y < 10 || v.x + v.w * L.scale > L.W - 10 || v.y + v.h * L.scale > L.H - 10;
+  const outside = (v) => v.x < 10 || v.y < 10 || v.x + v.w * L.scale > L.W - 10 || v.y + v.h * L.scale > L.H - 10
+    || (v.x + v.w * L.scale > L.W - 150 && v.y < 50); // 壓到標題欄
   for (let again = true; again;) {
     again = false;
     for (const kind of Object.keys(aligned)) {
@@ -748,16 +767,18 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
   for (const name of hidden) if (L.views[name]) L.views[name].off = true;
   // 新增的視圖:和三視圖同比例,可拖曳
   const titles = {};
+  // 比例和整張圖不同的視圖在名稱後標出
+  const named = (x, s) => (s === L.scale ? x.title : `${x.title} (${ratio(s)})`);
   const below = new Set(); // 名稱放在視圖下方
   if (extras.length) {
     views = { ...views };
     for (const [i, x] of free.entries()) {
-      const { e, at, w, h } = spots[i];
-      const [px, py] = at ?? [(L.W - w) / 2, (L.H - h) / 2]; // 指定的比例太大時放中間,由使用者拖曳
+      const { e, s, at } = spots[i];
+      const [px, py] = at ?? centered(L, spots[i]);
       const [dx, dy] = offsets[`view:${x.id}`] || [0, 0];
       views[x.id] = x.geo;
-      titles[x.id] = x.title;
-      L.views[x.id] = { name: x.id, x: px + dx, y: py + dy, scale: L.scale, ...e };
+      titles[x.id] = named(x, s);
+      L.views[x.id] = { name: x.id, x: px + dx, y: py + dy, scale: s, ...e };
     }
     // 對齊的視圖:只能沿投影方向移動,另一方向跟著前視圖
     const [fx, fy] = offsets['view:front'] || [0, 0];
@@ -779,13 +800,14 @@ export function sheet({ views, dims, overrides, paper, title, notes = [], featur
       // 主視圖被拖過時跟著移動
       const main = places.get(x.id);
       const [mx, my] = offsets[`view:${x.parent}`] || [0, 0];
-      const at = main ? { x: main.at.x + mx, y: main.at.y + my } : placeProjected(P, e, x.sx, x.sy, spaced(x, depth));
+      const s = main?.s ?? scaleFor(L, x, e, P.scale);
+      const at = main ? { x: main.at.x + mx, y: main.at.y + my } : placeProjected(P, e, x.sx, x.sy, spaced(x, depth), s);
       const [ox, oy] = offsets[`view:${x.id}`] || [0, 0];
       const [dx, dy] = [x.sx ? ox : 0, x.sy ? oy : 0];
       views[x.id] = x.geo;
-      titles[x.id] = x.title;
+      titles[x.id] = named(x, s);
       if (x.sy <= 0) below.add(x.id);
-      L.views[x.id] = { name: x.id, x: at.x + dx, y: at.y + dy, scale: P.scale, dy, ...e };
+      L.views[x.id] = { name: x.id, x: at.x + dx, y: at.y + dy, scale: s, dy, ...e };
     }
   }
   // 只用來讓出空間的位置不畫
