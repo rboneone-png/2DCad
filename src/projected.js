@@ -55,11 +55,13 @@ export function sectionSide(map, mainAxes, sx, sy) {
  * 紙面位置 (左下角)。P = 主視圖, e = 新視圖的範圍, off = 和主視圖的間距;
  * 斜向時 off = [dx, dy] 是兩個視圖中心的距離。非斜向的另一軸和主視圖對齊。
  */
-export function placeProjected(P, e, sx, sy, off) {
-  const s = P.scale;
-  if (sx && sy) return { x: P.x + (P.w * s) / 2 + off[0] - (e.w * s) / 2, y: P.y + (P.h * s) / 2 + off[1] - (e.h * s) / 2 };
-  if (sx) return { x: sx > 0 ? P.x + P.w * s + off : P.x - off - e.w * s, y: P.y + (e.lo[1] - P.lo[1]) * s };
-  return { x: P.x + (e.lo[0] - P.lo[0]) * s, y: sy > 0 ? P.y + P.h * s + off : P.y - off - e.h * s };
+export function placeProjected(P, e, sx, sy, off, s = P.scale) {
+  const p = P.scale;
+  // 比例不同時改用中心對齊
+  const align = (i, size) => (s === p ? (e.lo[i] - P.lo[i]) * s : (P[size] * p - e[size] * s) / 2);
+  if (sx && sy) return { x: P.x + (P.w * p) / 2 + off[0] - (e.w * s) / 2, y: P.y + (P.h * p) / 2 + off[1] - (e.h * s) / 2 };
+  if (sx) return { x: sx > 0 ? P.x + P.w * p + off : P.x - off - e.w * s, y: P.y + align(1, 'h') };
+  return { x: P.x + align(0, 'w'), y: sy > 0 ? P.y + P.h * p + off : P.y - off - e.h * s };
 }
 
 /** 和主視圖的最小間距:不壓到主視圖的尺寸和名稱 (斜向不限制) */

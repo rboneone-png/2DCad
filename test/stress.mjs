@@ -1,6 +1,7 @@
 // 版面組合壓力測試:隨機組合新增視圖、分頁、紙張等,檢查版面規則
 // 用法:node test/stress.mjs [次數] [STEP 檔…]   (不給檔案時用範例零件)
 import fs from 'node:fs';
+import { makeCylinder } from 'replicad';
 import { init } from './setup.js';
 import { Model } from '../src/model.js';
 import { loadStep, project, sectionView } from '../src/kernel.js';
@@ -50,7 +51,7 @@ function randomViews(bbox, angle) {
 }
 
 async function parts() {
-  if (!files.length) return [['範例零件', samplePart()]];
+  if (!files.length) return [['範例零件', samplePart()], ['細長軸', makeCylinder(8, 900, [0, 0, 0], [1, 0, 0]).cut(makeCylinder(2, 20, [0, 0, 0], [1, 0, 0]))]];
   const out = [];
   for (const f of files) out.push([f.split('/').at(-1), await loadStep(new Blob([fs.readFileSync(f)]))]);
   return out;
@@ -106,7 +107,7 @@ for (const [name, shape] of await parts()) {
         if (bad.length) report('座標不是數字', where);
         for (const [id, v] of shown) {
           const r = box(v);
-          if (!crowded.has(id) && (r[0] < 9.5 || r[1] < 9.5 || r[2] > W - 9.5 || r[3] > H - 9.5)) report(`視圖超出圖框:${MAIN.includes(id) ? id : views.find((x) => x.id === id).kind}`, `${where} 第${no}頁 ${id} ${r.map(Math.round)} 圖紙 ${W}x${H} 比例 ${s.scale}`);
+          if ((r[0] < 9.5 || r[1] < 9.5 || r[2] > W - 9.5 || r[3] > H - 9.5)) report(`視圖超出圖框:${MAIN.includes(id) ? id : views.find((x) => x.id === id).kind}`, `${where} 第${no}頁 ${id} ${r.map(Math.round)} 圖紙 ${W}x${H} 比例 ${s.scale}`);
           if (!crowded.has(id) && hit(r, [W - 150, 10, W - 10, 50])) report(`視圖壓到標題欄:${MAIN.includes(id) ? id : views.find((x) => x.id === id).kind}`, `${where} 第${no}頁 ${id} 比例 ${s.scale}`);
         }
         for (const [k, [a, va]] of shown.entries()) {

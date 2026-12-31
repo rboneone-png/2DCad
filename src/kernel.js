@@ -1,5 +1,6 @@
 // CAD kernel: STEP 特徵辨識、直接修改、隱藏線投影 (OpenCascade via replicad)
 import { fastProject } from './fastview.js';
+import { extent } from './extent.js';
 import {
   getOC, importSTEP, makeBox, makeCylinder, basicFaceExtrusion,
   makeProjectedEdges, ProjectionCamera, measureVolume, Vector, makeCompound,
@@ -518,7 +519,9 @@ function edge2d(e) {
     const closed = Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-3;
     const m = at(closed ? 1 / 3 : 0.5);
     const c = circle3(a, m, closed ? at(2 / 3) : b);
-    if (c) {
+    // 極短的邊用三點求圓會得到亂數的大圓,多取一點確認
+    const q = at(0.25);
+    if (c && Math.abs(Math.hypot(q[0] - c.c[0], q[1] - c.c[1]) - c.r) <= Math.max(0.01, Math.min(c.r * 1e-3, 0.1))) {
       const center = c.c.map(r4);
       if (closed) return { t: 'circle', c: center, r: r4(c.r) };
       const ang = (p) => (Math.atan2(p[1] - center[1], p[0] - center[0]) * 180) / Math.PI;
@@ -526,7 +529,36 @@ function edge2d(e) {
       return { t: 'arc', c: center, r: r4(c.r), a0: r4(ang(ccw ? a : b)), a1: r4(ang(ccw ? b : a)) };
     }
   }
-  return { t: 'poly', p: Array.from({ length: 33 }, (_, i) => at(i / 32)) };
+  return poly(at);
+}
+
+const poly = (at) => ({ t: 'poly', p: Array.from({ length: 33 }, (_, i) => at(i / 32)) });
+
+/** 零件外框投影到視圖上的範圍 [[x0, x1], [y0, y1]] (稍微放寬) */
+function viewLimits({ min, max }, { dir, x }) {
+  const unit = (a) => a.map((v) => v / Math.hypot(...a));
+  const n = unit(dir);
+  const u = unit(x);
+  const w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const tol = 0.5 + Math.hypot(...max.map((v, i) => v - min[i])) * 0.005;
+  const corners = Array.from({ length: 8 }, (_, k) => min.map((v, i) => ((k >> i) & 1 ? max[i] : v)));
+  return [u, w].map((a) => [Math.min(...corners.map((c) => dot(c, a))) - tol, Math.max(...corners.map((c) => dot(c, a))) + tol]);
+}
+
+/**
+ * 投影出的一條邊。隱藏線計算偶爾會生出伸到零件外面很遠的線,會把整個視圖撐出圖紙,
+ * 超出零件外框的一律不畫。
+ */
+export function projectedEdge(e, [[x0, x1], [y0, y1]]) {
+  const inside = (g) => {
+    const { lo, hi } = extent({ visible: [g], hidden: [] });
+    return lo[0] >= x0 && hi[0] <= x1 && lo[1] >= y0 && hi[1] <= y1;
+  };
+  const g = edge2d(e);
+  if (inside(g)) return g;
+  // 圓弧判斷錯誤時改用實際取樣點
+  const sampled = poly((t) => { const p = e.pointAt(t); return [r4(p.x), r4(p.y)]; });
+  return inside(sampled) ? sampled : null;
 }
 
 const length2d = (g) => (g.t === 'circle' ? g.r : g.p ? g.p.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - g.p[i - 1][0], p[1] - g.p[i - 1][1]) : 0), 0) : g.r);
@@ -570,7 +602,8 @@ export function project(shape, name, fast = false) {
     if (fast) return fastProject(shape, v, lines);
     const cam = new ProjectionCamera([0, 0, 0], v.dir, v.x);
     const { visible, hidden } = makeProjectedEdges(shape, cam, lines);
-    const clean = (edges) => edges.map(edge2d).filter((g) => length2d(g) > 1e-3);
+    const limits = viewLimits(bbox(shape), v);
+    const clean = (edges) => edges.map((e) => projectedEdge(e, limits)).filter((g) => g && length2d(g) > 1e-3);
     const vis = clean(visible);
     return { visible: vis, hidden: trimHidden(vis, clean(hidden)) };
   });

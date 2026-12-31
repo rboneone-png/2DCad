@@ -16,8 +16,12 @@ export function setPage(state, id, no) {
   state.pageOf = {};
   for (const [key, n] of Object.entries(pages)) if (used.indexOf(n) > 0) state.pageOf[key] = used.indexOf(n) + 1;
   // 換頁後原本拖曳的位置不適用
-  delete state.offsets?.[`view:${id}`];
-  delete state.offsets?.[`label:${id}`];
+  // 跟著它放的視圖 (投影、剖面;前視圖的左/仰/後視圖) 一併清掉
+  const followers = (state.extraViews || []).filter((v) => v.parent === id || (id === 'front' && PAIRED.includes(v.kind)));
+  for (const key of [id, ...followers.map((v) => v.id)]) {
+    delete state.offsets?.[`view:${key}`];
+    delete state.offsets?.[`label:${key}`];
+  }
 }
 
 /** 第 no 頁的圖紙;args 是整份圖的 sheet() 參數 */

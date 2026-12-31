@@ -311,7 +311,7 @@ for (const [file, list] of Object.entries(OLD_PROJECTS)) {
   await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('已載入'));
   const shown = (await texts()).map((t) => t.replaceAll(' ', '')).sort().join(' ');
   if (list) assert.equal(shown, list.split(' ').sort().join(' '), `${file} 尺寸和存檔時不同`);
-  else assert.ok(shown.includes('90±0.1') && shown.includes('(100)'), `${file} 缺少公差或新增視圖的尺寸: ${shown}`);
+  else assert.ok(shown.includes('90±0.1') && !shown.includes('(100)'), `${file} 缺少公差,或新增視圖仍重複標總寬: ${shown}`);
   assert.ok((await page.locator('#sheet text').allTextContents()).some((t) => /比例 1(\.5)?:1 /.test(t)), `${file} 比例改變`);
 }
 console.log('step: phone');
