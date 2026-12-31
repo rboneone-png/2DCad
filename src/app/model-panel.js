@@ -159,7 +159,7 @@ function viewList() {
       for (const id of gone) delete s.offsets[`view:${id}`];
     });
     box.append(el('label', {}, `${viewTitle(v, extras)} #${i + 1}`, pageSelect(v.id), remove));
-    if (app.drawn.crowded?.includes(v.id)) box.append(el('p', { className: 'warn', textContent: '這一頁放不下這個視圖,可改到下一頁。' }));
+    if (app.drawn.crowded?.includes(v.id)) box.append(el('p', { className: 'warn', textContent: '這一頁放不下這個視圖,可改到其他頁。' }));
   }
   const kind = el('select', { id: 'addKind' }, ...Object.entries(EXTRA_KINDS).map(([value, textContent]) => el('option', { value, textContent })));
   const angle = (id, value) => el('input', { id, type: 'number', step: 15, value });

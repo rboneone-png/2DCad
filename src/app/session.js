@@ -4,11 +4,11 @@ import { render, viewer } from './render.js';
 import { status, working, $ } from './dom.js';
 import { call, restart } from './client.js';
 import { DEFAULT_STYLE } from '../units.js';
+import { ratio } from '../drawing.js';
 import { companyDefaults } from './title.js';
 import { carryAnnotations } from '../carry.js';
 import { gestures } from './interact.js';
 import { addView } from './add-view.js';
-import { pageOf, setPage } from '../pages.js';
 
 /** 所有修改都走這裡:先套用到模型,成功才記入歷程 */
 export async function commit(change) {
@@ -28,26 +28,12 @@ export async function commit(change) {
   autosave();
   return true;
 }
-/** 新增視圖;這一頁放不下 (重疊,或整張圖得縮小才放得下) 就改放下一頁 */
+/** 新增視圖;放不下也留在目前這頁,要不要移到別頁由使用者決定 */
 export async function commitView(view) {
-  // 左/後/仰視圖要和前視圖對齊:比例得縮到一半以下才換頁;其他視圖只要得縮小就換
-  const aligned = ['left', 'back', 'bottom'].includes(view.kind);
-  const scale = app.drawn.scale;
-  const tooSmall = () => (aligned ? app.drawn.scale <= scale / 2 : app.drawn.scale < scale);
-  const first = app.page;
+  const { scale } = app.drawn;
   if (!(await commit((s) => addView(s, view)))) return;
-  for (let tries = 0; tries < 9; tries++) {
-    if (!(app.drawn.crowded.includes(view.id) || tooSmall())) break;
-    const at = pageOf(app.state, view.id);
-    setPage(app.state, view.id, at + 1);
-    if (pageOf(app.state, view.id) === at) break; // 單獨一頁仍放不下
-    app.page = pageOf(app.state, view.id);
-    render();
-  }
-  if (app.page !== first) {
-    status(`第 ${first} 頁放不下,新視圖放到第 ${app.page} 頁`);
-    autosave();
-  }
+  if (app.drawn.crowded.includes(view.id)) status('這一頁放不下新視圖,可在「視圖」清單選擇頁次', true);
+  else if (app.drawn.scale < scale) status(`比例改為 ${ratio(app.drawn.scale)} 以放下新視圖,也可在「視圖」清單選擇頁次`);
 }
 async function apply(next) {
   const geometry = (s) => JSON.stringify([s.steps, s.section, s.explode, s.autoSection, s.fast, s.extraViews]);
