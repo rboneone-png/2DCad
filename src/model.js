@@ -53,6 +53,7 @@ export class Model {
           const res = applyOp(shape, op);
           const nf = features(res.shape);
           assignIds(f.holes, nf.holes, op, res, this.counter);
+          if (op.force && nf.holes.length < f.holes.length) warnings.push(`強制修改切掉了 ${f.holes.length - nf.holes.length} 個孔,請確認`);
           shape = res.shape;
           f = nf;
           if (res.warning) warnings.push(res.warning);
