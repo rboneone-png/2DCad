@@ -11,6 +11,9 @@ import { autoDetails, movedDims } from './autodetail.js';
 import { turned } from './turned.js';
 import { placeProjected, spaced } from './projected.js';
 import { viewMap } from './viewaxes.js';
+import { extent } from './extent.js';
+
+export { extent };
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 export const SCALES = [20, 10, 5, 4, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -21,22 +24,6 @@ const NAMES = { front: '前視圖', top: '上視圖', right: '右視圖', iso: '
 export const fmt = (v) => String(Math.round(v * 100) / 100 || 0);
 export const ratio = (s) => (s >= 1 ? `${fmt(s)}:1` : `1:${fmt(1 / s)}`);
 const uniq = (a) => a.filter((v, i) => a.findIndex((w) => Math.abs(w - v) < 1e-3) === i);
-
-export function extent(geo) {
-  const lo = [Infinity, Infinity];
-  const hi = [-Infinity, -Infinity];
-  const put = (x, y) => { lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); };
-  for (const g of [...geo.visible, ...geo.hidden]) {
-    if (g.p) g.p.forEach(([x, y]) => put(x, y));
-    else if (g.t === 'arc') {
-      // 只算圓弧實際走過的部分;當整圓算會把視圖撐大,投影就對不齊
-      const sweep = (((g.a1 - g.a0) % 360) + 360) % 360;
-      const quarters = [0, 90, 180, 270].filter((a) => (((a - g.a0) % 360) + 360) % 360 <= sweep);
-      for (const a of [g.a0, g.a1, ...quarters]) put(g.c[0] + g.r * Math.cos((a * Math.PI) / 180), g.c[1] + g.r * Math.sin((a * Math.PI) / 180));
-    } else { put(g.c[0] - g.r, g.c[1] - g.r); put(g.c[0] + g.r, g.c[1] + g.r); }
-  }
-  return { lo, hi, w: hi[0] - lo[0], h: hi[1] - lo[1] };
-}
 
 export function layout(views, paper, reserve = 0, angle = 'third', topReserve = 0, depth = {}, custom = {}) {
   const [W, H] = PAPERS[paper];
