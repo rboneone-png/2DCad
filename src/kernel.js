@@ -3,7 +3,7 @@ import { fastProject } from './fastview.js';
 import { extent } from './extent.js';
 import {
   getOC, importSTEP, makeBox, makeCylinder, basicFaceExtrusion,
-  makeProjectedEdges, ProjectionCamera, measureVolume, Vector, makeCompound,
+  makeProjectedEdges, ProjectionCamera, measureVolume, measureArea, draw, Vector, makeCompound,
 } from 'replicad';
 
 const AXES = ['x', 'y', 'z'];
@@ -217,6 +217,9 @@ export function features(shape) {
       const off = (g.radius - 0.01) / Math.hypot(...rim);
       f.openStart = !inside(shape, add(add(f.start, rim, off), g.dir, -0.01));
       f.openEnd = !inside(shape, add(add(f.end, rim, off), g.dir, 0.01));
+      // 很尖的鑽頭孔底,端點探測會落在尖角裡,誤判成通孔
+      const tip = drillTip(shape, f);
+      if (tip) f[tip.end === 'start' ? 'openStart' : 'openEnd'] = false;
       f.through = f.openStart && f.openEnd;
       f.editable = g.flat && ai >= 0;
       holes.push(f);
@@ -328,8 +331,40 @@ function check(result, before, what) {
 const coaxial = (a, b) => a.axis === b.axis && [0, 1, 2].every((i) => AXES[i] === a.axis || Math.abs(a.start[i] - b.start[i]) < 1e-3);
 
 /**
+ * 盲孔底部的鑽頭尖角:接在孔的某一端、和孔同軸同徑、收到一點的圓錐面。
+ * 回傳 { end: 'start'|'end', ratio: 尖角深度 / 半徑 };沒有則 null
+ */
+function drillTip(shape, h) {
+  const ai = AXES.indexOf(h.axis);
+  if (ai < 0) return null;
+  const cones = shape.faces.filter((f) => f.geomType === 'CONE').map((f) => ({ f, box: f.boundingBox.bounds }));
+  for (const end of ['start', 'end']) {
+    const at = h[end][ai];
+    const out = (end === 'start' ? -1 : 1) * Math.sign(h.dir[ai]);
+    const mine = cones.filter(({ box: [min, max] }) => Math.abs((out > 0 ? min : max)[ai] - at) < 1e-3
+      && [0, 1, 2].every((i) => i === ai || (min[i] > h.start[i] - h.radius - 1e-3 && max[i] < h.start[i] + h.radius + 1e-3)));
+    if (!mine.length) continue;
+    const length = Math.max(...mine.map(({ box: [min, max] }) => (out > 0 ? max[ai] - at : at - min[ai])));
+    const area = mine.reduce((sum, { f }) => sum + measureArea(f), 0);
+    // 截頭圓錐 (沉頭、倒角) 的面積和收成一點的不同
+    const pointed = Math.PI * h.radius * Math.hypot(h.radius, length);
+    if (Math.abs(area - pointed) < pointed * 0.01) return { end, ratio: length / h.radius };
+  }
+  return null;
+}
+
+/** 尖角的實體:底面圓心在 base,朝 dir (座標軸方向) 收到一點 */
+function tipSolid(base, dir, radius, length) {
+  const cone = draw([0, 0]).lineTo([radius, 0]).lineTo([0, length]).close().sketchOnPlane('XZ').revolve([0, 0, 1]);
+  const ai = axisIndex(dir);
+  const up = dir[ai] > 0;
+  const turn = [[up ? 90 : -90, [0, 1, 0]], [up ? -90 : 90, [1, 0, 0]], [up ? 0 : 180, [1, 0, 0]]][ai];
+  return (turn[0] ? cone.rotate(turn[0], [0, 0, 0], turn[1]) : cone).translate(base);
+}
+
+/**
  * 修改孔。op = { type:'hole', at:[x,y,z] 原孔起點, radius, newRadius?, newDepth?, move?:[dx,dy,dz] }
- * 移動時,同軸的沉頭孔一起移動。
+ * 移動時,同軸的沉頭孔一起移動。鑽頭尖角跟著孔重做,角度不變 (深度指直孔部分)。
  */
 export function editHole(shape, op) {
   const all = features(shape).holes;
@@ -338,11 +373,23 @@ export function editHole(shape, op) {
   const group = op.move ? all.filter((h) => coaxial(h, target)) : [target];
   if (group.some((h) => !h.editable)) throw new Error('這個孔的端面不是平面、與其他孔相交,或軸向不平行座標軸,第一版無法修改');
 
+  const tips = new Map();
+  for (const h of group) {
+    const tip = drillTip(shape, h);
+    if (!tip) continue;
+    tips.set(h, tip);
+  }
+  const outward = (h, end) => (end === 'start' ? h.dir.map((v) => -v) : h.dir);
+
   let filled = shape;
   // 孔的座標經過四捨五入,補料略大一點才會和周圍完全融合,不留薄片面
-  for (const h of group) filled = filled.fuse(makeCylinder(h.radius + 0.001, h.depth, h.start, h.dir));
+  for (const h of group) {
+    filled = filled.fuse(makeCylinder(h.radius + 0.001, h.depth, h.start, h.dir));
+    const tip = tips.get(h);
+    if (tip) filled = filled.fuse(tipSolid(h[tip.end], outward(h, tip.end), h.radius + 0.001, (h.radius + 0.001) * tip.ratio));
+  }
   filled = filled.simplify();
-  if (shellCount(filled) > shellCount(shape)) throw new Error('孔底不是平底 (例如鑽頭尖角),第一版無法修改');
+  if (shellCount(filled) > shellCount(shape)) throw new Error('孔底形狀無法處理 (只支援平底與鑽頭尖角)');
 
   let result = filled;
   let expected = 0;
@@ -359,7 +406,12 @@ export function editHole(shape, op) {
     const a = h.openStart ? 0.001 : 0;
     const b = h.openEnd ? 0.001 : 0;
     result = result.cut(makeCylinder(radius, depth + a + b, add(start, h.dir, -a), h.dir));
-    expected = Math.max(expected, Math.PI * radius * radius * depth);
+    const tip = tips.get(h);
+    if (tip) {
+      const base = tip.end === 'start' ? start : add(start, h.dir, depth);
+      result = result.cut(tipSolid(base, outward(h, tip.end), radius, radius * tip.ratio));
+    }
+    expected = Math.max(expected, Math.PI * radius * radius * (depth + (tip ? (radius * tip.ratio) / 3 : 0)));
   }
   result = check(result.simplify(), shape, '修改孔');
   const removed = measureVolume(filled) - measureVolume(result);
