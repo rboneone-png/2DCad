@@ -32,7 +32,7 @@ window.addEventListener('beforeprint', () => {
   if (app.snap && pageCount(app.state) > 1) $('#printPages').replaceChildren(...allPages().map(plainSvg));
 });
 window.addEventListener('afterprint', () => $('#printPages').replaceChildren());
-$('#stp').onclick = () => {
+$('#save3d').onclick = $('#stp').onclick = () => {
   if (app.busy) return;
   save(`${app.fileName}.step`, async () => (await call('step')).text);
 };

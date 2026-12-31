@@ -184,6 +184,7 @@ const project = await save('#save');
 const dxf = await save('#dxf');
 assert.match(dxf, /AC1009/);
 assert.match(await save('#stp'), /ISO-10303-21/);
+assert.match(await save('#save3d'), /ISO-10303-21/);
 await page.screenshot({ path: `${out}/edited.png` });
 await page.emulateMedia({ media: 'print' });
 await page.pdf({ path: `${out}/drawing.pdf`, preferCSSPageSize: true, printBackground: true });
