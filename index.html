@@ -9,7 +9,7 @@
   <link rel="icon" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <meta name="theme-color" content="#1c64d9">
-  <script type="module" crossorigin src="./assets/index-C7TLmaAW.js"></script>
+  <script type="module" crossorigin src="./assets/index-CuTHMc9W.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-CuOEq799.css">
 </head>
 <body>
@@ -70,7 +70,7 @@
     </ul>
     <h4>存檔與匯出</h4>
     <ul>
-      <li>「檔案 → 存專案」保留所有修改;「匯出」有 PDF、DXF、STEP、列印。</li>
+      <li>「檔案 → 存專案」保留所有修改;「匯出」有 PDF、DXF、STEP、列印。3D 預覽下方的「儲存 3D (STEP)」可直接存目前的模型。</li>
       <li>多頁時,PDF 與列印含全部頁面;DXF 打包成 ZIP,一頁一個檔。</li>
       <li>沒有跳出選資料夾視窗:瀏覽器設定 → 下載 → 開啟「下載前詢問儲存位置」。</li>
     </ul>
@@ -136,6 +136,7 @@
     <aside>
       <div id="view3d"></div>
       <div id="rotate" class="row"><span>轉向:</span><button data-axis="x">繞 X</button><button data-axis="y">繞 Y</button><button data-axis="z">繞 Z</button></div>
+      <div class="row"><button id="save3d" data-need disabled title="把目前的 3D 模型 (含修改) 存成 STEP 檔">儲存 3D (STEP)</button></div>
       <div id="modelPanel"></div>
       <details>
         <summary>標題欄</summary>
